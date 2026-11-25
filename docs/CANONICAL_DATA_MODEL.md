@@ -23,6 +23,9 @@
 | 3 | `backend/app/models/` + `backend/alembic/versions/` | **Implementação física** — as tabelas Silver no PostgreSQL (nomes no plural). |
 | 4 | `docs/DATA_DICTIONARY.md` | Dicionário campo a campo, **gerado** de (1) por `python data_platform/generate_dictionary.py`. Nunca editar à mão. Em sincronia com os YAMLs na data desta revisão. |
 
+Camada semântica (medidas, dimensões, aberturas e o que cada uma exige da origem):
+[MODELO_SEMANTICO.md](MODELO_SEMANTICO.md).
+
 Documentos irmãos: obrigatoriedade por capacidade em [DATA_CONTRACT.md](DATA_CONTRACT.md) e
 [CAPABILITY_READINESS.md](CAPABILITY_READINESS.md); mapping de origem em
 [MAPPING_FRAMEWORK.md](MAPPING_FRAMEWORK.md); linhagem em [DATA_LINEAGE.md](DATA_LINEAGE.md);
