@@ -15,6 +15,7 @@ from datetime import date
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.analytics import coparticipacao as cop
 from app.db.tenant_scope import tenant_of as _t
 
 
@@ -39,7 +40,8 @@ _COLUNAS_SINISTRALIDADE = """
     beneficiarios_ativos, exposicao_beneficiario_mes, eventos, custo_pmpm,
     receita_media_beneficiario,
     fonte_receita, receita_status, receita_legada, receita_atribuida_contrato,
-    receita_empresa_nao_detalhada, receita_nao_atribuida, cobertura_receita_contratual
+    receita_empresa_nao_detalhada, receita_nao_atribuida, cobertura_receita_contratual,
+    coparticipacao_sem_item, guias_coparticipacao_divergentes
 """
 
 
@@ -773,24 +775,28 @@ def dimensao_mes_por_contrato(
     if dimensao == "contrato":
         return {}
     joins, chave_expr, rotulo_expr = _DIM_ESCOPO_CONTRATO[dimensao]
+    # Coparticipação V1: base única `ev`; a coparticipação da guia sem item só entra nas
+    # dimensões do beneficiário/plano, nunca nas de detalhe do item
+    so_item = "" if dimensao in ("regiao", "faixa_etaria", "sexo", "plano") else "AND NOT e.linha_guia"
     rows = session.execute(
         text(
             f"""
+            WITH {cop.cte_eventos("t")}
             SELECT {chave_expr} AS chave, MIN({rotulo_expr}) AS rotulo,
                    SUM(e.valor_pago) AS despesa,
                    SUM(e.valor_apresentado) AS despesa_bruta,
                    SUM(e.valor_glosado) AS glosas,
                    SUM(e.valor_coparticipacao) AS coparticipacao,
                    SUM(e.valor_apresentado - e.valor_glosado - e.valor_coparticipacao) AS despesa_liquida,
-                   COUNT(*) AS eventos, SUM(e.quantidade) AS quantidade,
+                   COUNT(e.id) AS eventos, SUM(e.quantidade) AS quantidade,
                    COUNT(DISTINCT e.id_beneficiario) AS beneficiarios,
-                   CASE WHEN COUNT(*) > 0 THEN SUM(e.valor_pago) / COUNT(*) ELSE 0 END AS custo_medio,
+                   CASE WHEN COUNT(e.id) > 0 THEN SUM(e.valor_pago) / COUNT(e.id) ELSE 0 END AS custo_medio,
                    0.0 AS freq_por_mil
-            FROM eventos_assistenciais e
+            FROM ev e
             JOIN beneficiarios b ON b.id = e.id_beneficiario
             {joins}
             WHERE e.tenant_id = :t AND e.competencia = :m
-                  AND e.id_contrato = :c
+                  AND e.id_contrato = :c {so_item}
             GROUP BY {chave_expr}
             """
         ),

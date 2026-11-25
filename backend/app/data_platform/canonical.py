@@ -32,6 +32,9 @@ NATUREZA_ITEM = ("mensalidade", "coparticipacao", "taxa", "ajuste", "retroativo"
                  "acrescimo", "outro")
 NATUREZA_RECEITA = ("contraprestacao", "ajuste", "outro")
 NATUREZA_LANCAMENTO = ("normal", "estorno", "ajuste", "cancelamento")
+# Coparticipação V1 — onde a origem apurou a coparticipação do item (vazio = pelo valor:
+# informado → item; ausente → não informado)
+GRANULARIDADE_COPARTICIPACAO = ("item", "guia")
 
 
 @dataclass(frozen=True)
@@ -196,7 +199,24 @@ ENTITIES: dict[str, CanonEntity] = {
         _f("valor_pago", "decimal", False,
            description="se ausente: valor_apresentado − valor_glosado (contrato)"),
         _f("valor_coparticipacao", "decimal", False,
-           description="se ausente: 0 — registrado em Data Quality (INFO)"),
+           description="coparticipação JÁ APURADA pela origem para o item (inclusive 0); "
+                       "ausente = não informada no item (vale 0 e não detalha a guia)"),
+        _f("granularidade_coparticipacao", "string", False, GRANULARIDADE_COPARTICIPACAO,
+           description="item | guia (o valor está só na guia — o item vem vazio/0). "
+                       "Vazio: item quando valor_coparticipacao veio, senão não informado"),
+    ), ("source_record_id",)),
+    # Coparticipação V1 — fato financeiro da GUIA (sem procedimento; nunca distribuído)
+    "coparticipacao_guia": CanonEntity("coparticipacao_guia", (
+        _f("source_record_id", "string", True,
+           description="identificador do LANÇAMENTO de coparticipação na origem (ajuste e "
+                       "estorno têm o seu)"),
+        _f("numero_guia", "string", True,
+           description="guia dos itens (evento_assistencial.numero_guia, mesma fonte)"),
+        _f("competencia", "month", True, description="competência de referência do fato"),
+        _f("valor_coparticipacao", "decimal", True,
+           description="coparticipação apurada pela origem para a guia"),
+        _f("natureza_lancamento", "string", False, NATUREZA_LANCAMENTO,
+           description="vazio = normal; estorno/ajuste/cancelamento admitem negativo"),
     ), ("source_record_id",)),
 }
 
@@ -204,7 +224,8 @@ ENTITIES: dict[str, CanonEntity] = {
 LOAD_ORDER = ("especialidade", "plano", "contrato", "plano_contrato", "empresa",
               "empresa_contrato", "prestador", "procedimento", "beneficiario",
               "vinculo_beneficiario", "preco_contratado", "receita", "fatura", "fatura_item",
-              "recebimento", "receita_reconhecida", "evento_assistencial")
+              "recebimento", "receita_reconhecida", "evento_assistencial",
+              "coparticipacao_guia")
 
 #: Macrorregião por UF (divisão regional oficial do IBGE) — derivação factual da região.
 MACRORREGIAO_UF = {

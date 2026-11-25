@@ -51,7 +51,7 @@ nos fatos/agregados. Sem SCD complexo na v1.2 — mas documentar onde vai doer:
 | **Receita retificada** | UPSERT na `(competencia, id_plano)`; RAW mantém a versão anterior | — |
 | **Evento glosado depois** | UPSERT na business key com novo `valor_glosado`; reprocessar Gold da competência | — |
 | **Glosa revertida** | idem (novo `valor_glosado` menor) | — |
-| **Coparticipação ajustada** | idem | marcar `origem_dado` |
+| **Coparticipação ajustada / estornada** | lançamento PRÓPRIO (novo `id_lancamento`, `natureza` estorno/ajuste) em `coparticipacoes_guia`, ou novo valor no item; reprocessar a competência substitui a anterior | — ([COPARTICIPACAO_V1.md](COPARTICIPACAO_V1.md)) |
 
 ## 5. Ordem de carga (dependências)
 

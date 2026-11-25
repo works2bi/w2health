@@ -1,0 +1,5 @@
+id_lancamento;nr_guia;competencia;vl_coparticipacao;natureza
+COP-9001;G-9999;2026-03;35,00;normal
+COP-9002;G-0001;2026-03;-10,00;normal
+COP-9003;G-0001;03/2026;10,00;normal
+COP-9004;G-0001;2026-03;10,00;desconto

@@ -46,7 +46,8 @@ DEMO_USERS: tuple[tuple[str, str, str | None, str | None, str | None], ...] = (
 )
 DEMO_PLANS = {DEFAULT_TENANT: "ENTERPRISE", DEMO_TENANT_B: "BASIC",
               # laboratórios sintéticos (se semeados): acessíveis ao super admin da plataforma
-              "w2h-cenarios": "ENTERPRISE", "w2h-financeiro": "ENTERPRISE"}
+              "w2h-cenarios": "ENTERPRISE", "w2h-financeiro": "ENTERPRISE",
+              "w2h-coparticipacao": "ENTERPRISE", "w2h-coparticipacao-b": "ENTERPRISE"}
 
 
 def _senha_demo() -> str:

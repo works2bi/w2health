@@ -110,4 +110,6 @@ entities:
       valor_apresentado: {source: valor_apresentado, type: decimal}
       valor_glosado: {source: valor_glosado, type: decimal, default: 0}
       valor_pago: {source: valor_pago, type: decimal}
-      valor_coparticipacao: {source: valor_coparticipacao, type: decimal, default: 0}
+      # Coparticipação V1: a guia TISS não traz coparticipação — vazio = NÃO informada
+      # (vale 0, sem detalhar nada); nunca um "0" declarado como apurado
+      valor_coparticipacao: {source: valor_coparticipacao, type: decimal}

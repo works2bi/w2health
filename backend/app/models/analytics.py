@@ -83,6 +83,11 @@ class AggSinistralidadeCompetencia(TenantMixin, Base):
     receita_empresa_nao_detalhada: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=0)
     receita_nao_atribuida: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=0)
     cobertura_receita_contratual: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Coparticipação V1 — parte da `coparticipacao` (consolidada) SEM detalhamento por item:
+    # guia sem itens detalhados, guia divergente, ou o que falta numa guia parcial. Os
+    # indicadores por procedimento/prestador não a contêm (ela nunca é distribuída).
+    coparticipacao_sem_item: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=0)
+    guias_coparticipacao_divergentes: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class AggCompetenciaDimensao(TenantMixin, Base):

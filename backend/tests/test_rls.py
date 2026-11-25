@@ -42,8 +42,11 @@ def test_lista_de_tabelas_da_migration_bate_com_metadata():
     consolidacao = _tuple_from_migration("e1f2a3b4c5d6_consolidacao_canonico_financeiro.py",
                                          "NEW_DATA_PLANE_TABLES")
     evolucao = _tuple_from_migration("a9b8c7d6e5f4_evolucao_gestao_da_acao.py", "NEW_DATA_PLANE_TABLES")
+    coparticipacao = _tuple_from_migration("f5a6b7c8d9e0_coparticipacao_item_e_guia.py",
+                                           "NEW_DATA_PLANE_TABLES")
     renomeadas = {"receitas_contrato"}  # → receitas_reconhecidas (está em `consolidacao`)
-    assert (fase1 - renomeadas) | fase2 | n_para_n | investigacao | consolidacao | evolucao == esperado
+    assert ((fase1 - renomeadas) | fase2 | n_para_n | investigacao | consolidacao | evolucao
+            | coparticipacao) == esperado
     assert _tuple_from_migration("c7a1e2b3d4f5_v1_saas_control_plane.py", "DATA_PLANE_TABLES") == fase1
     controle_fase1 = _tuple_from_migration("e8b9c0d1f2a3_v1_saas_rls_e_papel_de_runtime.py",
                                            "CONTROL_PLANE_TABLES")

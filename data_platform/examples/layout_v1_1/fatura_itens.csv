@@ -1,0 +1,4 @@
+nr_documento;nr_item;natureza;cod_contrato;cod_plano;competencia_ref;qtd_vidas;vl_item
+FAT-CT1001-202603;1;mensalidade;CT-1001;PL-ESS;2026-03;1;300,00
+FAT-CT1001-202603;2;coparticipacao;CT-1001;PL-ESS;2026-02;;20,00
+FAT-EMPBETA-202603;1;mensalidade;;;2026-03;1;300,00

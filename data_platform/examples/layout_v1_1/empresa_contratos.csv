@@ -1,0 +1,4 @@
+cod_empresa;cod_contrato;papel;dt_inicio;dt_fim
+EMP-ALFA;CT-1001;contratante;01/01/2025;
+EMP-ALFA;CT-1002;contratante;01/01/2025;
+EMP-BETA;CT-2001;;01/01/2025;

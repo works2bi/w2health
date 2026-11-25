@@ -18,6 +18,7 @@ from datetime import date
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.analytics import coparticipacao as cop
 from app.db.tenant_scope import tenant_of as _t
 from app.repositories.analytics_repo import NAO_ATRIBUIDO, _filtro_dimensao
 
@@ -25,6 +26,15 @@ _FROM = """
     FROM eventos_assistenciais e
     JOIN beneficiarios b ON b.id = e.id_beneficiario
     JOIN procedimentos proc ON proc.id = e.id_procedimento
+"""
+#: Coparticipação V1 — totais financeiros (despesa líquida) pela base única `ev`: inclui a
+#: coparticipação da guia sem item (LEFT JOIN — filtro por procedimento/prestador a exclui;
+#: por contrato/plano/faixa a inclui). As CÉLULAS seguem por item (`_FROM`).
+_WITH_EV = f"WITH {cop.cte_eventos('t')}"
+_FROM_EV = """
+    FROM ev e
+    LEFT JOIN beneficiarios b ON b.id = e.id_beneficiario
+    LEFT JOIN procedimentos proc ON proc.id = e.id_procedimento
 """
 
 #: dimensões do escopo que também restringem a POPULAÇÃO exposta (denominador). `x` é a
@@ -143,7 +153,8 @@ def financeiro(session: Session, meses: list[date], esc: Escopo) -> dict:
     r = session.execute(
         text(
             f"""
-            SELECT COUNT(*) AS eventos,
+            {_WITH_EV}
+            SELECT COUNT(e.id) AS eventos,
                    COALESCE(SUM(e.quantidade), 0) AS quantidade,
                    COUNT(DISTINCT e.id_beneficiario) AS beneficiarios,
                    COALESCE(SUM(e.valor_apresentado), 0) AS bruta,
@@ -154,12 +165,12 @@ def financeiro(session: Session, meses: list[date], esc: Escopo) -> dict:
                    COALESCE(SUM(e.valor_apresentado - e.valor_glosado - e.valor_coparticipacao)
                             FILTER (WHERE date_trunc('month', e.data_evento) < e.competencia), 0)
                        AS liquida_defasada,
-                   COUNT(*) FILTER (WHERE date_trunc('month', e.data_evento) < e.competencia)
+                   COUNT(e.id) FILTER (WHERE date_trunc('month', e.data_evento) < e.competencia)
                        AS eventos_defasados,
-                   COUNT(*) FILTER (WHERE e.id_estabelecimento IS NOT NULL) AS com_estabelecimento,
-                   COUNT(*) FILTER (WHERE e.id_prestador_solicitante IS NOT NULL) AS com_solicitante,
-                   COUNT(*) FILTER (WHERE e.id_contrato IS NOT NULL) AS com_vinculo
-            {_FROM}
+                   COUNT(e.id) FILTER (WHERE e.id_estabelecimento IS NOT NULL) AS com_estabelecimento,
+                   COUNT(e.id) FILTER (WHERE e.id_prestador_solicitante IS NOT NULL) AS com_solicitante,
+                   COUNT(e.id) FILTER (WHERE e.id_contrato IS NOT NULL) AS com_vinculo
+            {_FROM_EV}
             WHERE e.tenant_id = :t AND e.competencia = ANY(:meses) {filtro}
             """
         ),
@@ -247,10 +258,11 @@ def serie_mensal(session: Session, esc: Escopo) -> list[dict]:
     rows = session.execute(
         text(
             f"""
+            {_WITH_EV}
             SELECT e.competencia,
                    SUM(e.valor_apresentado - e.valor_glosado - e.valor_coparticipacao) AS liquida,
-                   SUM(e.valor_apresentado) AS bruta, COUNT(*) AS eventos
-            {_FROM}
+                   SUM(e.valor_apresentado) AS bruta, COUNT(e.id) AS eventos
+            {_FROM_EV}
             WHERE e.tenant_id = :t {filtro}
             GROUP BY e.competencia ORDER BY e.competencia
             """
@@ -271,19 +283,22 @@ def beneficiarios_periodos(
     rows = session.execute(
         text(
             f"""
+            {_WITH_EV}
             SELECT e.id_beneficiario AS id, b.codigo,
                    COALESCE(SUM(e.valor_apresentado - e.valor_glosado - e.valor_coparticipacao)
                             FILTER (WHERE e.competencia = ANY(:m0)), 0) AS liquida_base,
                    COALESCE(SUM(e.valor_apresentado - e.valor_glosado - e.valor_coparticipacao)
                             FILTER (WHERE e.competencia = ANY(:m1)), 0) AS liquida_atual,
-                   COUNT(*) FILTER (WHERE e.competencia = ANY(:m0)) AS eventos_base,
-                   COUNT(*) FILTER (WHERE e.competencia = ANY(:m1)) AS eventos_atual,
+                   COUNT(e.id) FILTER (WHERE e.competencia = ANY(:m0)) AS eventos_base,
+                   COUNT(e.id) FILTER (WHERE e.competencia = ANY(:m1)) AS eventos_atual,
                    COALESCE(SUM(e.valor_apresentado - e.valor_glosado - e.valor_coparticipacao)
                             FILTER (WHERE e.competencia = ANY(:mh)), 0) AS liquida_hist,
-                   COUNT(DISTINCT e.competencia) FILTER (WHERE e.competencia = ANY(:mh))
+                   COUNT(DISTINCT e.competencia) FILTER (WHERE e.competencia = ANY(:mh)
+                                                     AND NOT e.linha_guia)
                        AS meses_uso_hist
-            {_FROM}
+            {_FROM_EV}
             WHERE e.tenant_id = :t AND e.competencia = ANY(:todos) {filtro}
+                  AND e.id_beneficiario IS NOT NULL
             GROUP BY e.id_beneficiario, b.codigo
             """
         ),

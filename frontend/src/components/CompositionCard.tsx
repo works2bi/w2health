@@ -13,6 +13,9 @@ interface Bloco {
   receita: number;
   sinistralidade_bruta: number;
   sinistralidade_liquida: number;
+  // Coparticipação V1 — parte apurada só no nível da guia (fora dos recortes por item)
+  coparticipacao_sem_item?: number;
+  guias_coparticipacao_divergentes?: number;
 }
 interface Decomposicao {
   variacao_pp: number;
@@ -70,6 +73,21 @@ export function CompositionCard() {
               <Barra label="(−) Coparticipação" valor={-a.coparticipacao} max={max} cor="bg-amber-400" />
               <Barra label="= Despesa líquida assistencial" valor={a.despesa_liquida} max={max} cor="bg-brand-600" />
             </div>
+
+            {(a.coparticipacao_sem_item ?? 0) !== 0 || (a.guias_coparticipacao_divergentes ?? 0) > 0 ? (
+              <p className="mt-3 rounded-md bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+                {fmtBRL(a.coparticipacao_sem_item ?? 0)} da coparticipação foi apurada pela operadora só
+                no nível da <b>guia</b>: entra no total, no contrato, no plano e no beneficiário, mas não é
+                distribuída por procedimento ou prestador.
+                {(a.guias_coparticipacao_divergentes ?? 0) > 0 && (
+                  <>
+                    {" "}
+                    {a.guias_coparticipacao_divergentes} guia(s) com soma dos itens diferente da guia —
+                    vale o valor da guia.
+                  </>
+                )}
+              </p>
+            ) : null}
 
             {data?.decomposicao && (
               <div className="mt-4 border-t border-slate-100 pt-3">

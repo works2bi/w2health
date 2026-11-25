@@ -1,0 +1,4 @@
+id_item;matricula;cod_prestador;cod_procedimento;dt_atendimento;tipo_guia;qtd;vl_apresentado;vl_glosa;vl_pago;vl_coparticipacao;nr_guia;granularidade_copart
+IT-9001;BEN-000101;PR-0001;P-1001;10/03/2026;1;1;100,00;0,00;100,00;20,00;G-0101;guia
+IT-9002;BEN-000101;PR-0001;P-1001;10/03/2026;1;1;100,00;0,00;80,00;20,00;G-0102;item
+IT-9003;BEN-000101;PR-0001;P-1001;10/03/2026;1;1;100,00;0,00;100,00;20,00;G-0103;procedimento

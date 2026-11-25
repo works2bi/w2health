@@ -23,6 +23,7 @@ from app.models import (
     Beneficiario,
     CapabilityReadiness,
     Contrato,
+    CoparticipacaoGuia,
     EmpresaContrato,
     EventoAssistencial,
     Prestador,
@@ -44,7 +45,7 @@ SIGNAL_LABEL = {
     "prestadores": "prestadores",
     "gold": "camada analítica (Gold) construída",
     "glosa": "valor glosado por evento",
-    "coparticipacao": "coparticipação por evento",
+    "coparticipacao": "coparticipação apurada pela origem (por item ou por guia)",
     "saida_carteira": "datas de saída da carteira",
     "perfil_utilizacao": "perfil de utilização dos procedimentos",
 }
@@ -105,7 +106,10 @@ def signals(session: Session, tenant_id: str) -> dict[str, bool]:
             AggSinistralidadeCompetencia.tenant_id == tenant_id,
             AggSinistralidadeCompetencia.eventos > 0)),
         "glosa": _exists(session, ev.where(EventoAssistencial.valor_glosado > 0)),
-        "coparticipacao": _exists(session, ev.where(EventoAssistencial.valor_coparticipacao > 0)),
+        "coparticipacao": _exists(session, ev.where(EventoAssistencial.valor_coparticipacao > 0))
+                          or _exists(session, select(CoparticipacaoGuia.id).where(
+                              CoparticipacaoGuia.tenant_id == tenant_id,
+                              CoparticipacaoGuia.valor_coparticipacao > 0)),
         "saida_carteira": _exists(session, select(Beneficiario.id).where(
             Beneficiario.tenant_id == tenant_id, Beneficiario.data_saida.is_not(None))),
         "perfil_utilizacao": _exists(session, select(Procedimento.id).where(

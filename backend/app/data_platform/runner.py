@@ -420,14 +420,17 @@ def _transform_and_publish(meta: _Meta, ctx: PipelineContext, mapping: Mapping, 
         em = mapping.by_source(entidade)
         res = apply_entity(mapping, em, linhas, cab)
         for mr in res.rows:
-            mr.values = derive_canonical(em.target_entity, mr.values)
+            mr.values = derive_canonical(em.target_entity, mr.values, mapping.semantica_valor_pago)
         results[em.target_entity] = res
     meta.step(ctx.pipeline_run_id, "mapping", "OK", t0, mapping=mapping.ref)
 
     # 4. Data Quality (gate) — antes de qualquer promoção -------------------------
     t0 = time.perf_counter()
     with meta.session() as s:
-        existentes = existing_codes(s, ctx.tenant_id)
+        cop = results.get("coparticipacao_guia")
+        existentes = existing_codes(s, ctx.tenant_id, ctx.source_connection_id,
+                                    {mr.values["numero_guia"] for mr in cop.rows
+                                     if mr.values.get("numero_guia")} if cop else None)
     business_keys = {e: ENTITIES[e].business_key for e in LOAD_ORDER}
     report = quality.evaluate(mapping, results, {m.source_entity for m in mapping.entities
                                                  if m.source_entity in parsed},
@@ -459,7 +462,8 @@ def _transform_and_publish(meta: _Meta, ctx: PipelineContext, mapping: Mapping, 
 
     # 5. publicação transacional: Silver → Gold → readiness → reconciliação ---------
     validas = {e: q.valid_rows for e, q in report.entities.items()}
-    meses = {r["competencia"] for e in ("evento_assistencial", "receita", "receita_reconhecida")
+    meses = {r["competencia"] for e in ("evento_assistencial", "receita", "receita_reconhecida",
+                                        "coparticipacao_guia")
              for r in validas.get(e, [])}
     meses |= {r["competencia_faturamento"] for r in validas.get("fatura", [])}
     meses |= {r["competencia_recebimento"] for r in validas.get("recebimento", [])}
@@ -482,6 +486,7 @@ def _transform_and_publish(meta: _Meta, ctx: PipelineContext, mapping: Mapping, 
             "fatura": loader.faturas, "fatura_item": loader.fatura_itens,
             "recebimento": loader.recebimentos, "receita_reconhecida": loader.receitas_reconhecidas,
             "receita": loader.receitas, "evento_assistencial": loader.eventos,
+            "coparticipacao_guia": loader.coparticipacoes_guia,
         }
         for entidade in LOAD_ORDER:
             if validas.get(entidade):

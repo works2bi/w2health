@@ -26,7 +26,7 @@ das entidades/campos abaixo + resultado da Data Quality.
 | **Contract Intelligence** (`/contratos`) | + contrato; beneficiário.id_contrato | — | ❌ módulo escondido | — |
 | **Contrato — sinistralidade própria** | receita_contrato (competência × contrato) | — | ❌ (v1.2: sempre indisponível) | — |
 | **Explicação por glosa** | valor_glosado por evento | motivo_glosa | 🟡 assume glosa = 0 | 🟡 sem "explicação por motivo" |
-| **Explicação por coparticipação** | valor_coparticipacao por evento **ou** plano.percentual_coparticipacao | origem_dado (faturada/derivada) | 🟡 assume copart = 0 | 🟡 número marcado "estimado" |
+| **Explicação por coparticipação** | coparticipação apurada pela origem — por item (`valor_coparticipacao`) **ou** por guia (`coparticipacao_guia`) | granularidade e guia nos itens | 🟡 copart = 0 (não informada) | ✅ consolidado exato; por procedimento só o apurado no item ([COPARTICIPACAO_V1.md](COPARTICIPACAO_V1.md)) |
 | **Coortes (o porquê do porquê)** | beneficiário + evento + data_adesao/data_saida | perfil_utilizacao do procedimento | 🟡 só "novos/recorrentes/deixaram de usar" | 🟡 hipótese de episódio pontual não é levantada |
 | **Concentração de beneficiários (C1)** | evento por beneficiário; despesa_liquida | — | ❌ | — |
 | **Descritores de comportamento (C5)** | série mensal do beneficiário (agg_beneficiario) | — | ❌ | — |

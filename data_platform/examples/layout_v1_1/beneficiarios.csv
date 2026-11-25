@@ -1,0 +1,4 @@
+matricula;sexo;dt_nascimento;cod_plano;cod_contrato;municipio;uf;dt_adesao;dt_cancelamento
+BEN-0001;F;10/05/1980;PL-ESS;CT-1001;Campinas;SP;01/01/2025;
+BEN-0002;M;22/08/1975;PL-ESS;CT-1002;Campinas;SP;01/01/2025;
+BEN-0003;F;03/02/1990;PL-ESS;CT-2001;Campinas;SP;01/01/2025;

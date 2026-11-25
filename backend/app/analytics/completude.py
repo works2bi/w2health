@@ -26,6 +26,7 @@ from datetime import date
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.analytics import coparticipacao as cop
 from app.db.tenant_scope import tenant_of as _t
 from app.repositories import analytics_repo as repo
 
@@ -43,6 +44,7 @@ def _triangulo(session: Session) -> tuple[list[dict], dict]:
     rows = session.execute(
         text(
             f"""
+            WITH {cop.cte_eventos("t")}
             SELECT competencia,
                    LEAST(GREATEST(
                        (EXTRACT(YEAR FROM competencia_apresentacao)::int * 12
@@ -50,9 +52,9 @@ def _triangulo(session: Session) -> tuple[list[dict], dict]:
                      - (EXTRACT(YEAR FROM competencia)::int * 12
                         + EXTRACT(MONTH FROM competencia)::int), 0), {MAX_DEFASAGEM}) AS lag,
                    SUM(valor_apresentado - valor_glosado - valor_coparticipacao) AS liquida,
-                   COUNT(*) AS eventos
-              FROM eventos_assistenciais
-             WHERE tenant_id = :t AND competencia_apresentacao IS NOT NULL
+                   COUNT(id) AS eventos
+              FROM ev
+             WHERE competencia_apresentacao IS NOT NULL
              GROUP BY 1, 2
             """
         ),

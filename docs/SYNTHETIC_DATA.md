@@ -59,6 +59,8 @@ quimioterapia = recorrente; o restante = variavel. **Coparticipação**: cada pl
 `tem_coparticipacao`/`percentual_coparticipacao` (planos individuais/PME de entrada
 cobram 10–30%; empresariais e de apartamento, em geral, não cobram); aplicada sobre
 `valor_pago` só em consulta/exame/terapia/pronto_socorro (não em internação/cirurgia/OPME).
+O percentual é usado **só pelo gerador**, para simular o valor que o sistema de gestão da
+operadora já teria apurado — o W2Health não calcula coparticipação (Coparticipação V1).
 
 ## Cenários intencionais (13) e gabarito
 
@@ -165,4 +167,31 @@ consulta R$ 100; exame R$ 50). A massa **Vida Plena** permanece só com receita 
 Também: B-Z com vínculo encerrado e atendimento posterior (despesa não atribuída, explicada);
 acréscimo de juros (faturado ≠ reconhecido); recebimento parcial e fatura não recebida
 (recebido ≠ faturado). Testes: `tests/test_cenarios_financeiro.py`.
+
+## Coparticipação V1 — laboratório item × guia
+
+`app/seed/cenarios_coparticipacao.py` (tenants `w2h-coparticipacao` e `w2h-coparticipacao-b`,
+`python -m app.seed.cenarios_coparticipacao`): uma guia por cenário em mar/2026, um contrato,
+um plano (sem percentual de coparticipação — nada é derivado), receita R$ 10.000/mês. Gabarito
+calculado à mão em `GABARITO`; testes em `tests/test_cenarios_coparticipacao.py` (laboratório)
+e `tests/test_pipeline_coparticipacao.py` (pipeline real, mapping `generic_operator` v2).
+
+| # | Cenário | Guia | Resultado esperado |
+|---|---|---|---|
+| 1 | três itens com coparticipação individualizada | G01 (20 + 5 + 10) | 35, por procedimento 20/5/10 |
+| 2 | coparticipação só no cabeçalho | G02 (guia 35; itens `guia`) | 35 no consolidado; 0 por procedimento; 35 "sem item" |
+| 3 | cabeçalho e itens reconciliados | G03 (guia 35 = 20 + 5 + 10) | 35 (não 70); vale o item |
+| 4 | valores divergentes | G04 (guia 40; itens 20 + 5) | 40 (vale a guia); itens zerados no detalhe; 1 guia divergente |
+| 5 | detalhamento parcial | G05 (guia 35; item 20 + item não informado) | 35; consulta 20; 15 sem item |
+| 6 | coparticipação zero | G06 (guia 0; item 0 informado) | 0, reconciliada |
+| 7 | sem coparticipação | G07 | 0, sem erro; granularidade nula |
+| 8 | estorno e ajuste | G08 (30 em mar; −30 estorno e +12 ajuste em abr) | mar 30; abr −18 (despesa líquida de abr = +18, sem evento) |
+| 9 | reprocessamento da mesma guia | pipeline | reenvio da competência não duplica; ajuste com id próprio entra uma vez e sai ao reprocessar sem ele |
+| 10 | dois tenants com o mesmo código | `G01` em `w2h-coparticipacao-b` (999) | nenhum vazamento entre tenants (laboratório e pipeline) |
+| 11 | múltiplos procedimentos | G11 (15 + 4 + 6 + 4) | 29; por procedimento somando os itens |
+| 12 | aprovado já líquido de coparticipação | G12 (origem 80, copart 20) | aprovado canônico 100 (`ajustado`); líquida 80 |
+| 13 | aprovado antes da coparticipação | G13 (origem 100, copart 20) | aprovado 100 (`informado`); líquida 80 |
+
+Totais de mar/2026: bruta R$ 1.690; coparticipação consolidada R$ 279 (a soma ingênua de
+itens + cabeçalhos daria R$ 359); R$ 120 sem item; por procedimento R$ 159 = 279 − 120.
 

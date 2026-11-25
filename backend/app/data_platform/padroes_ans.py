@@ -180,7 +180,8 @@ def ler_tiss(dados: bytes, nome: str, pac: Pacote) -> None:
                 "numero_guia": numero, "tipo_atendimento": tipo,
                 "quantidade": str(int(Decimal(qtd))) if qtd else "1",
                 "valor_apresentado": f"{valor:.2f}", "valor_glosado": "0.00",
-                "valor_pago": f"{valor:.2f}", "valor_coparticipacao": "0.00",
+                # a guia TISS não traz coparticipação: NÃO informada (vazio), nunca "0,00"
+                "valor_pago": f"{valor:.2f}", "valor_coparticipacao": "",
             })
     pac.arquivos.append({"arquivo": nome, "padrao": "TISS", "lote": lote,
                          "data_apresentacao": apresentacao.isoformat(), "eventos": len(pac.eventos) - n0})

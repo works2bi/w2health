@@ -70,7 +70,8 @@ Silver · ⏸ layout preparado, sem carga · — cadastro da plataforma.
 | `receita` | `receitas` | competência × plano | `(tenant_id, competencia, plano)` | ✅ |
 | `evento_assistencial` | `eventos_assistenciais` | 1 por item de conta/atendimento | `(tenant_id, fonte, source_record_id)` | ✅ |
 | `glosa` | coluna `eventos_assistenciais.valor_glosado` | atributo do evento | — | ✅ (no evento) |
-| `coparticipacao` | coluna `eventos_assistenciais.valor_coparticipacao` | atributo do evento | — | ✅ (no evento) |
+| `coparticipacao` (ITEM) | colunas `eventos_assistenciais.valor_coparticipacao` + `granularidade_coparticipacao` | atributo do item | — | ✅ (no evento) |
+| `coparticipacao_guia` (GUIA) | `coparticipacoes_guia` | 1 por lançamento de coparticipação da guia (sem procedimento) | `(tenant_id, fonte, source_record_id)` | ✅ opcional (Coparticipação V1 — [COPARTICIPACAO_V1.md](COPARTICIPACAO_V1.md)) |
 | `empresa` | `empresas` | 1 por empresa | `(tenant_id, codigo)` | ✅ opcional (Consolidação V1) |
 | `empresa_contrato` | `empresas_contratos` | período de associação empresa × contrato × papel | `(tenant_id, contrato, papel, vigencia_inicio)` | ✅ opcional |
 | `fatura` / `fatura_item` | `faturas` / `fatura_itens` | documento / item de cobrança | `(tenant_id, numero_documento[, numero_item])` | ✅ opcional |
@@ -104,7 +105,7 @@ receita → evento.
 | `nome` | string | sim | |
 | `segmentacao` | string | não | `ambulatorial` · `hospitalar` · `completo` |
 | `tem_coparticipacao` | bool | não | ausente → `false` |
-| `percentual_coparticipacao` | decimal | não | fração 0–1 sobre `valor_pago`; ausente → 0; **informativo** nesta fase |
+| `percentual_coparticipacao` | decimal | não | **informativo/legado** — nunca usado para derivar coparticipação (Coparticipação V1) |
 
 Só no banco: `ticket_medio_base` (parâmetro do gerador sintético; nulo para fonte real).
 
@@ -199,7 +200,8 @@ do tenant.
 | `valor_apresentado` | decimal | sim | despesa bruta |
 | `valor_glosado` | decimal | não | ausente → 0 (cobertura registrada como INFO no DQ) |
 | `valor_pago` | decimal | não | ausente → `valor_apresentado − valor_glosado` |
-| `valor_coparticipacao` | decimal | não | ausente → 0 (cobertura registrada como INFO no DQ) |
+| `valor_coparticipacao` | decimal | não | coparticipação JÁ APURADA pela origem para o item; ausente → 0 e **não informada** (granularidade nula) |
+| `granularidade_coparticipacao` | string | não | `item` · `guia` (valor só na guia; item = 0); vazio → `item` se o valor veio |
 
 Derivados na Silver: `id_regiao` (região do **beneficiário**), `id_diagnostico` = nulo,
 **`id_contrato` / `id_plano` = vínculo vigente na `data_evento`** (histórico de
@@ -240,17 +242,23 @@ negociação.
 ```
 valor_apresentado     = despesa BRUTA apresentada pelo prestador
 valor_glosado         = parcela glosada (não paga ao prestador)
-valor_pago            = valor_apresentado − valor_glosado
-valor_coparticipacao  = parcela de valor_pago cobrada do beneficiário
-despesa_liquida       = valor_apresentado − valor_glosado − valor_coparticipacao   (DERIVADA, só na Gold)
+valor_pago            = valor_apresentado − valor_glosado   (APROVADO, antes da coparticipação)
+valor_coparticipacao  = coparticipação JÁ APURADA pela origem (item; e/ou guia em coparticipacoes_guia)
+despesa_liquida       = valor_apresentado − valor_glosado − coparticipação pela precedência
+                        guia × item   (DERIVADA, só na Gold — app/analytics/coparticipacao.py)
 ```
 
 - `sinistralidade = despesa_liquida / receita × 100` (convenção do MVP); a bruta é sempre
   exibida ao lado.
 - No **escopo de contrato** não há receita (`receitas_contrato` vazia) → só composição da
   despesa, PMPM e concentração.
-- Coparticipação derivada pelo plano (`valor_pago × percentual` para consulta/exame/
-  terapia/PS) está **descrita no YAML mas não implementada**: hoje, ausente = 0.
+- Coparticipação (Coparticipação V1 — [COPARTICIPACAO_V1.md](COPARTICIPACAO_V1.md)): o W2Health **não calcula** coparticipação;
+  recebe o valor apurado pela origem por ITEM e/ou por GUIA. Itens completos e iguais à guia
+  → valem os itens; só guia, parcial ou divergente → vale a guia no consolidado e a diferença
+  fica sem procedimento. Cabeçalho e itens nunca são somados; nada é distribuído entre
+  procedimentos. A antiga derivação `valor_pago × percentual do plano` (nunca implementada)
+  foi descontinuada. A semântica do `valor_pago` da origem é declarada no mapping
+  (`financeiro.valor_pago`) e verificada no DQ.
 
 ## 6. Linhagem, carga e qualidade
 

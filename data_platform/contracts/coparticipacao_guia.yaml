@@ -1,0 +1,101 @@
+entity: coparticipacao_guia
+version: 1
+grain: "1 linha por LANÇAMENTO de coparticipação apurado pela origem no nível da GUIA (sem procedimento)"
+primary_key: [tenant_id, id_coparticipacao_guia]
+business_keys:
+  - [tenant_id, source_connection_id, source_record_id]
+load_strategy: COMPETENCIA_SNAPSHOT
+watermark_column: source_updated_at
+updated_at_column: source_updated_at
+deduplication_strategy: "business_key (última ocorrência no lote); a competência reenviada substitui a anterior da mesma fonte"
+fields:
+  - name: tenant_id
+    type: string
+    nullable: false
+    required_for: [ALL]
+    classification: internal
+    description: "Cliente."
+    example: "operadora-alfa"
+    typical_source: "constante"
+    transformation: "literal"
+    quality_rules: [tenant_id_ausente]
+  - name: id_coparticipacao_guia
+    type: bigint
+    nullable: false
+    required_for: [explicacao_coparticipacao]
+    classification: internal
+    description: "Surrogate key."
+    example: 5501
+    typical_source: "gerado"
+    transformation: "surrogate"
+    quality_rules: []
+  - name: source_record_id
+    type: string
+    nullable: false
+    required_for: [explicacao_coparticipacao]
+    classification: operational
+    description: >
+      Identificador ESTÁVEL do lançamento na origem. Ajuste e estorno são lançamentos
+      próprios (id próprio) — nunca sobrescrevem o lançamento original.
+    example: "COP-2026-000123"
+    typical_source: "faturamento de coparticipação / contas médicas"
+    transformation: "-"
+    quality_rules: [chave_duplicada]
+  - name: numero_guia
+    type: string
+    nullable: false
+    required_for: [explicacao_coparticipacao]
+    classification: operational
+    description: >
+      Guia dos itens (mesmo valor de evento_assistencial.numero_guia, mesma fonte). O código
+      NÃO é global: a chave é tenant × fonte × guia. A guia precisa ter ao menos um item
+      carregado (neste pacote ou antes).
+    example: "G-2026-000123"
+    typical_source: "autorização / TISS / contas médicas"
+    transformation: "-"
+    quality_rules: [coparticipacao_guia_inexistente]
+  - name: competencia
+    type: date
+    nullable: false
+    required_for: [explicacao_coparticipacao]
+    classification: internal
+    description: >
+      Competência de referência do fato financeiro, na MESMA base analítica dos eventos
+      (decisão de onboarding). Diferente da competência de todos os itens = WARNING.
+    example: "2026-03-01"
+    typical_source: "contas médicas"
+    transformation: "date_trunc('month', ...)"
+    quality_rules: [competencia_invalida, coparticipacao_competencia_divergente]
+  - name: valor_coparticipacao
+    type: numeric
+    nullable: false
+    required_for: [explicacao_coparticipacao]
+    classification: operational
+    description: >
+      Coparticipação JÁ APURADA pela origem para a guia (o W2Health não calcula nem valida a
+      regra contratual). Negativo só em estorno/ajuste/cancelamento. Apurado não é faturado
+      nem recebido (ver fatura_item natureza 'coparticipacao' e recebimento).
+    example: 35.00
+    typical_source: "sistema de gestão da operadora"
+    transformation: "-"
+    quality_rules: [valor_negativo, coparticipacao_guia_divergente]
+  - name: natureza_lancamento
+    type: string
+    nullable: true
+    required_for: []
+    classification: operational
+    description: "normal | estorno | ajuste | cancelamento. Vazio = normal."
+    example: "normal"
+    typical_source: "processamento de contas"
+    transformation: "normalizar"
+    quality_rules: [valor_negativo]
+metadata_fields: [tenant_id, source_system, source_connection_id, source_record_id, ingestion_id,
+                  ingestion_timestamp, source_updated_at, reference_date, raw_payload_hash]
+notes: >
+  Granularidade GUIA (alternativa); a preferencial é o ITEM (evento_assistencial
+  .valor_coparticipacao com granularidade_coparticipacao = item). Precedência por guia
+  (app/analytics/coparticipacao.py; docs/COPARTICIPACAO_V1.md): itens completos e iguais à
+  guia → valem os itens; só guia, detalhamento parcial ou divergência → vale a guia no
+  consolidado e a diferença fica SEM procedimento (nunca distribuída). Cabeçalho e itens
+  nunca são somados. Substitui o antigo contrato `coparticipacao` (componente derivado do
+  percentual do plano), que nunca foi implementado e foi descontinuado.

@@ -3,7 +3,8 @@
 Cada fonte de um cliente tem um mapping **declarativo** (YAML), **versionado** e
 **validado antes de qualquer carga**. Não há código no YAML: as transformações são um
 conjunto fechado e testado. Código: `backend/app/data_platform/mapping.py`.
-Exemplo executável: [`data_platform/mappings/generic_operator_v1.yaml`](../data_platform/mappings/generic_operator_v1.yaml).
+Exemplo executável: [`data_platform/mappings/generic_operator_v1.yaml`](../data_platform/mappings/generic_operator_v1.yaml)
+e a v2 com coparticipação por item e por guia ([`generic_operator_v2.yaml`](../data_platform/mappings/generic_operator_v2.yaml) — docs/COPARTICIPACAO_V1.md).
 
 ## 1. Arquivo e versão
 
@@ -29,6 +30,9 @@ quality:
 reconciliation:
   financial_tolerance_abs: 0.00       # R$ aceito como WARNING
   count_tolerance_abs: 0
+financeiro:                           # Coparticipação V1 — decisão de onboarding
+  valor_pago: antes_coparticipacao    # ou liquido_coparticipacao (a Silver soma de volta a
+                                      # coparticipação do item; o canônico é sempre "antes")
 entities:
   - source_entity: eventos            # arquivo eventos.csv
     target_entity: evento_assistencial
@@ -89,7 +93,8 @@ porque o serving atual precisa do dado:
 | `beneficiario` região (`cidade`/`uf`) | — | obrigatório | serving atual exige região do beneficiário |
 | `evento.competencia` | not null | opcional na carga | se ausente: mês de `data_evento` — **decisão de onboarding a registrar** |
 | `evento.valor_pago` | not null | opcional na carga | se ausente: `valor_apresentado − valor_glosado` |
-| `evento.valor_glosado` / `valor_coparticipacao` | not null | opcional na carga | se ausente: 0 — cobertura registrada como INFO no DQ |
+| `evento.valor_glosado` | not null | opcional na carga | se ausente: 0 — cobertura registrada como INFO no DQ |
+| `evento.valor_coparticipacao` | not null | opcional na carga | ausente = **não informada no item** (grava 0 com `granularidade_coparticipacao` nula); não usar `default: 0` — transformaria "não informado" em "zero apurado" |
 
 Os campos opcionais "na carga" continuam **preenchidos** na Silver (not null) pelas
 derivações acima, declaradas no próprio contrato.

@@ -733,6 +733,7 @@ def wipe_dados(session: Session, tenant_id: str) -> None:
     from app.models import (
         AggContratoCompetencia,
         BeneficiarioVinculo,
+        CoparticipacaoGuia,
         Empresa,
         EmpresaContrato,
         Fatura,
@@ -745,7 +746,7 @@ def wipe_dados(session: Session, tenant_id: str) -> None:
     for model in (
         AggCompetenciaDimensao, AggPrestadorCompetencia, AggBeneficiarioCompetencia,
         AggContratoCompetencia, AggSinistralidadeCompetencia, Recebimento, FaturaItem, Fatura,
-        ReceitaReconhecida, EventoAssistencial, Receita, BeneficiarioVinculo, PrecoContratado, Beneficiario,
+        ReceitaReconhecida, CoparticipacaoGuia, EventoAssistencial, Receita, BeneficiarioVinculo, PrecoContratado, Beneficiario,
         EmpresaContrato, PlanoContrato,
         Prestador, Procedimento, Diagnostico, Especialidade, Contrato, Empresa, Plano,
         Regiao, CenarioGabarito, SeedManifest,

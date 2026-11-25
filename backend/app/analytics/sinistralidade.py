@@ -137,6 +137,11 @@ def indicador(session: Session, competencia: date, comparacao: str = "mes_anteri
     }
 
 
+#: dimensões de detalhe do item — não contêm a coparticipação apurada só na guia
+_DIM_DETALHE = frozenset({"grupo_despesa", "tipo_atendimento", "especialidade", "procedimento",
+                          "prestador"})
+
+
 def composicao(
     session: Session, competencia: date, comparacao: str = "mes_anterior",
     dimensao: str | None = None, chave: str | None = None, contrato_id: int | None = None,
@@ -175,7 +180,7 @@ def composicao(
         rec = _f(r["receita"]) if com_receita else None
         dl = _f(r["despesa_liquida"])
         db = _f(r["despesa_bruta"])
-        return {
+        bloco = {
             "despesa_bruta": round(db, 2),
             "glosas": round(_f(r["glosas"]), 2),
             "coparticipacao": round(_f(r["coparticipacao"]), 2),
@@ -184,6 +189,10 @@ def composicao(
             "sinistralidade_bruta": round(db / rec * 100, 2) if rec else None,
             "sinistralidade_liquida": round(dl / rec * 100, 2) if rec else None,
         }
+        if "coparticipacao_sem_item" in r:  # Coparticipação V1 — só a carteira tem
+            bloco["coparticipacao_sem_item"] = round(_f(r["coparticipacao_sem_item"]), 2)
+            bloco["guias_coparticipacao_divergentes"] = int(r["guias_coparticipacao_divergentes"] or 0)
+        return bloco
 
     dec = None
     if com_receita and ant:
@@ -212,6 +221,15 @@ def composicao(
             "Escopo sem receita própria — apenas a composição da despesa "
             "(bruta/glosas/coparticipação/líquida); sinistralidade e decomposição não se aplicam."
         )
+        carteira = repo.sinistralidade_mes(session, competencia) or {}
+        sem_item = _f(carteira.get("coparticipacao_sem_item"))
+        if dimensao in _DIM_DETALHE and sem_item:
+            out["aviso_coparticipacao"] = (
+                f"R$ {sem_item:,.2f} de coparticipação desta competência foi apurada só no nível "
+                "da guia (sem detalhamento por item) e NÃO está neste recorte — ela entra no "
+                "total da carteira, no contrato, no plano e no beneficiário, nunca distribuída "
+                "por procedimento ou prestador."
+            ).replace(",", "_").replace(".", ",").replace("_", ".")
     return out
 
 

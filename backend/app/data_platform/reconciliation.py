@@ -17,9 +17,10 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
+from app.analytics import coparticipacao as cop
 from app.models import AggSinistralidadeCompetencia, Beneficiario, EventoAssistencial, Receita
 
 PASS, WARNING, FAIL = "PASS", "WARNING", "FAIL"
@@ -95,14 +96,13 @@ def reconcile(session: Session, tenant_id: str, ingestion_run_id: int, *,
             select(AggSinistralidadeCompetencia).where(
                 AggSinistralidadeCompetencia.tenant_id == tenant_id,
                 AggSinistralidadeCompetencia.competencia.in_(list(por_mes)))).scalars()}
-        silver_tenant = {r[0]: r[1:] for r in session.execute(
-            select(EventoAssistencial.competencia, func.count(),
-                   func.sum(EventoAssistencial.valor_apresentado),
-                   func.sum(EventoAssistencial.valor_apresentado - EventoAssistencial.valor_glosado
-                            - EventoAssistencial.valor_coparticipacao))
-            .where(EventoAssistencial.tenant_id == tenant_id,
-                   EventoAssistencial.competencia.in_(list(por_mes)))
-            .group_by(EventoAssistencial.competencia)).all()}
+        # Silver do tenant pela base financeira única (Coparticipação V1: guia × item)
+        silver_tenant = {r[0]: r[1:] for r in session.execute(text(
+            f"""WITH {cop.cte_eventos("t")}
+                SELECT e.competencia, COUNT(e.id), SUM(e.valor_apresentado),
+                       SUM(e.valor_apresentado - e.valor_glosado - e.valor_coparticipacao)
+                FROM ev e WHERE e.competencia = ANY(:meses) GROUP BY e.competencia"""),
+            {"t": tenant_id, "meses": list(por_mes)}).all()}
         for mes, (n, bruto, _liq) in sorted(por_mes.items()):
             esc = f"{mes:%Y-%m}"
             s_n, s_bruto = silver.get(mes, (0, 0))

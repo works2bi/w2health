@@ -31,6 +31,13 @@
 | `despesa_beneficiarios_vs_total` | total × Σ por beneficiário | despesa por beneficiário |
 | `vidas_historicas` | exposição pelo vínculo vigente × Σ vidas por contrato (Gold) | contagem histórica de vidas |
 | `receita_documento_em_dois_niveis` | documentos consolidados E detalhados | ausência de duplicidade financeira |
+| `coparticipacao_sem_dupla_contagem` | coparticipação recalculada guia a guia em Python × Gold (FAIL se ≠) | cabeçalho e itens nunca somados (Coparticipação V1 — [COPARTICIPACAO_V1.md](COPARTICIPACAO_V1.md)) |
+| `coparticipacao_guia_vs_itens` | Σ guias divergentes × Σ seus itens (WARNING) | divergência guia × itens identificada; vale a guia |
+| `coparticipacao_apurada_vs_faturada` | apurada (Gold) × itens de fatura `coparticipacao` (INFO) | apurado ≠ faturado ≠ recebido |
+
+As verificações de despesa (`despesa_*`) usam a mesma base financeira da Gold (eventos +
+coparticipação da guia sem item). `despesa_beneficiarios_vs_total` exclui, com explicação, a
+coparticipação de guia com mais de um beneficiário (que não tem beneficiário único).
 
 ## Demonstração (laboratório `w2h-financeiro`, verificada em `tests/test_cenarios_financeiro.py`)
 

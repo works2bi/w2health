@@ -38,6 +38,16 @@ reconciliação financeira no gate do pipeline. Layout **candidato** (não homol
 divergências em [MODELO_CANONICO_V1_OFICIAL_CANDIDATO.md](MODELO_CANONICO_V1_OFICIAL_CANDIDATO.md)).
 Relatório: [CONSOLIDACAO_CANONICO_V1.md](CONSOLIDACAO_CANONICO_V1.md).
 
+## Concluído — Coparticipação V1: item e guia (06/11/2026)
+
+Coparticipação recebida **já apurada** pela origem, por item e/ou por guia
+(`coparticipacoes_guia`), com precedência única (itens reconciliados → item; só guia,
+parcial ou divergente → guia no consolidado, diferença sem procedimento) — sem cálculo
+contratual, sem distribuição entre procedimentos, sem soma de cabeçalho e itens. Semântica do
+`valor_pago` declarada no mapping e verificada no DQ (sem desconto duplo). Mapping
+`generic_operator` v2. Decisão registrada: o W2Health não calcula nem valida coparticipação
+contratual; percentual do plano só informativo. Relatório: [COPARTICIPACAO_V1.md](COPARTICIPACAO_V1.md).
+
 ## P0 — ainda bloqueia cliente real em PRODUÇÃO
 
 | Item | Por quê | Tipo |

@@ -28,7 +28,7 @@
 | Indicador / análise | Entidades | Sem o dado |
 |---|---|---|
 | Sinistralidade da operadora | `evento_assistencial` + (`receita` **ou** `receita_reconhecida`) | indisponível |
-| Composição bruta → líquida | evento (glosa, coparticipação) | glosa/copart = 0 |
+| Composição bruta → líquida | evento (glosa, coparticipação por item) e/ou coparticipação por guia | glosa/copart = 0; copart só de guia fica fora dos recortes por procedimento/prestador ([COPARTICIPACAO_V1.md](COPARTICIPACAO_V1.md)) |
 | Sinistralidade de contrato | `receita_reconhecida` atribuída + vínculo no evento | "indisponível: motivo" |
 | Sinistralidade de empresa | `empresa`, `empresa_contrato`, receita dos contratos e/ou consolidada | "indisponível: motivo" |
 | Vidas históricas por contrato | `beneficiario` (adesão/saída) e/ou `vinculo_beneficiario` | vínculo do cadastro como único período |

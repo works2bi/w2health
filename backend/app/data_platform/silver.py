@@ -46,6 +46,7 @@ from app.models import (
     BeneficiarioVinculo,
     Competencia,
     Contrato,
+    CoparticipacaoGuia,
     Empresa,
     EmpresaContrato,
     Especialidade,
@@ -83,10 +84,24 @@ class SilverStats:
         self.deleted[entity] = self.deleted.get(entity, 0) + dele
 
 
-def existing_codes(session: Session, tenant_id: str) -> dict[str, set]:
+def existing_codes(session: Session, tenant_id: str, source_connection_id: int | None = None,
+                   guias: set[str] | None = None) -> dict[str, set]:
     """Códigos de negócio já presentes na Silver do tenant (para validar FKs de cargas
-    incrementais — ex.: só eventos, referenciando beneficiários já carregados)."""
+    incrementais — ex.: só eventos, referenciando beneficiários já carregados).
+
+    Coparticipação V1: `_guias` = {numero_guia: competências} dos itens JÁ carregados pela
+    mesma conexão de origem, só para as guias citadas na carga (`guias`)."""
     out = {}
+    if guias:
+        cond = (EventoAssistencial.source_connection_id.is_(None) if source_connection_id is None
+                else EventoAssistencial.source_connection_id == source_connection_id)
+        por_guia: dict[str, set] = {}
+        for g, comp in session.execute(
+                select(EventoAssistencial.numero_guia, EventoAssistencial.competencia)
+                .where(EventoAssistencial.tenant_id == tenant_id, cond,
+                       EventoAssistencial.numero_guia.in_(sorted(guias))).distinct()).all():
+            por_guia.setdefault(g, set()).add(comp)
+        out["_guias"] = por_guia
     for ent, model in (("especialidade", Especialidade), ("plano", Plano), ("contrato", Contrato),
                        ("prestador", Prestador), ("procedimento", Procedimento),
                        ("beneficiario", Beneficiario)):
@@ -504,24 +519,69 @@ class SilverLoader:
                 "valor_pago_origem": r.get("valor_pago_origem"),
                 "valor_apresentado": r["valor_apresentado"], "valor_glosado": r["valor_glosado"],
                 "valor_pago": r["valor_pago"], "valor_coparticipacao": r["valor_coparticipacao"],
+                "granularidade_coparticipacao": r.get("granularidade_coparticipacao"),
                 "cenario_tag": None,
             })
         for i in range(0, len(dados), _CHUNK):
             self.s.execute(pg_insert(EventoAssistencial.__table__).values(dados[i:i + _CHUNK]))
         self.stats.add("evento_assistencial", len(dados), 0, removidos)
 
+    def coparticipacoes_guia(self, rows: list[dict]) -> None:
+        """Coparticipação V1 — SNAPSHOT por competência e conexão (como os eventos): a
+        competência reenviada substitui a anterior; um lançamento reenviado em outra
+        competência substitui o seu registro (mesmo `source_record_id`). Valor preservado
+        como veio — a precedência guia × item é da Gold."""
+        meses = {r["competencia"] for r in rows}
+        ids = {r["source_record_id"] for r in rows}
+        conexao = (CoparticipacaoGuia.source_connection_id.is_(None)
+                   if self.ctx.source_connection_id is None
+                   else CoparticipacaoGuia.source_connection_id == self.ctx.source_connection_id)
+        removidos = self.s.execute(delete(CoparticipacaoGuia).where(
+            CoparticipacaoGuia.tenant_id == self.ctx.tenant_id, conexao,
+            CoparticipacaoGuia.competencia.in_(meses)
+            | CoparticipacaoGuia.source_record_id.in_(ids))).rowcount or 0
+        dados = [{"tenant_id": self.ctx.tenant_id, **self.lineage,
+                  "source_record_id": r["source_record_id"], "numero_guia": r["numero_guia"],
+                  "competencia": r["competencia"],
+                  "valor_coparticipacao": r["valor_coparticipacao"],
+                  "natureza_lancamento": r.get("natureza_lancamento")} for r in rows]
+        for i in range(0, len(dados), _CHUNK):
+            self.s.execute(pg_insert(CoparticipacaoGuia.__table__).values(dados[i:i + _CHUNK]))
+        self.stats.add("coparticipacao_guia", len(dados), 0, removidos)
 
-def derive_canonical(entity: str, row: dict) -> dict:
-    """Derivações DECLARADAS nos contratos canônicos (nada além disso)."""
+
+def derive_canonical(entity: str, row: dict,
+                     semantica_valor_pago: str = "antes_coparticipacao") -> dict:
+    """Derivações DECLARADAS nos contratos canônicos (nada além disso).
+
+    Coparticipação V1 (evento): a coparticipação é a APURADA pela origem — nunca calculada
+    a partir do plano. Valor ausente = não informado no item (granularidade nula, valor 0);
+    presente (inclusive 0) = `item`. O canônico guarda `valor_pago` = aprovado ANTES da
+    coparticipação: se o mapping declara a origem como `liquido_coparticipacao`, a
+    coparticipação do item volta a ser somada (`valor_pago_origem = ajustado`); se ela só
+    existe na guia, a parcela do item é desconhecida e o aprovado é apresentado − glosado
+    (`derivado`). A despesa líquida (apresentado − glosado − coparticipação) nunca usa
+    `valor_pago` — não há desconto duplo em nenhuma das semânticas."""
     if entity == "evento_assistencial":
         r = dict(row)
         if r.get("competencia") is None:
             r["competencia"] = r["data_evento"].replace(day=1)
         r["valor_glosado"] = r.get("valor_glosado") or 0
+        informada = r.get("valor_coparticipacao") is not None
+        if not r.get("granularidade_coparticipacao"):
+            r["granularidade_coparticipacao"] = "item" if informada else None
         r["valor_coparticipacao"] = r.get("valor_coparticipacao") or 0
         if r.get("valor_pago") is None:
             r["valor_pago"] = r["valor_apresentado"] - r["valor_glosado"]
             r["valor_pago_origem"] = "derivado"
+        elif semantica_valor_pago == "liquido_coparticipacao":
+            r["valor_pago_informado"] = r["valor_pago"]
+            if r["granularidade_coparticipacao"] == "item":
+                r["valor_pago"] = r["valor_pago"] + r["valor_coparticipacao"]
+                r["valor_pago_origem"] = "ajustado"
+            else:
+                r["valor_pago"] = r["valor_apresentado"] - r["valor_glosado"]
+                r["valor_pago_origem"] = "derivado"
         else:
             r["valor_pago_origem"] = "informado"
         r["quantidade"] = r.get("quantidade") or 1

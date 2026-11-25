@@ -104,6 +104,12 @@ def _check_evento(rows: Iterable[dict], ctx: QualityContext) -> list[Violation]:
         if copart > pago + 0.01 and pago >= 0:
             out.append(Violation("coparticipacao_acima_permitido", WARNING, "evento_assistencial",
                                  f"coparticipação {copart} > valor_pago {pago}", r))
+        # Coparticipação V1: item declarado "na guia" não pode trazer valor próprio — senão o
+        # mesmo valor seria contado no item e na guia
+        if r.get("granularidade_coparticipacao") == "guia" and abs(copart) > 0.005:
+            out.append(Violation("granularidade_coparticipacao_incoerente", ERROR,
+                                 "evento_assistencial",
+                                 f"granularidade 'guia' com coparticipação {copart} no item", r))
         bk = (r.get("source_system"), r.get("source_record_id"))
         if bk != (None, None):
             if bk in vistos:
@@ -181,6 +187,21 @@ def _check_recebimento(rows: Iterable[dict], ctx: QualityContext) -> list[Violat
             for r in rows if _num(r, "valor_recebido") < 0]
 
 
+def _check_coparticipacao_guia(rows: Iterable[dict], ctx: QualityContext) -> list[Violation]:
+    """Coparticipação V1 — lançamento de coparticipação no nível da guia (valor já apurado
+    pela origem; o W2Health não recalcula). Existência da guia, competência e
+    reconciliação com os itens dependem do lote e da Silver — ver app/data_platform/quality.py."""
+    out: list[Violation] = []
+    for r in rows:
+        if not _is_first_of_month(r.get("competencia")):
+            out.append(Violation("competencia_invalida", ERROR, "coparticipacao_guia",
+                                 f"competência {r.get('competencia')} inválida", r))
+        if _num(r, "valor_coparticipacao") < 0 and r.get("natureza_lancamento") not in NATUREZAS_COM_NEGATIVO:
+            out.append(Violation("valor_negativo", ERROR, "coparticipacao_guia",
+                                 "coparticipação negativa só em estorno/ajuste/cancelamento", r))
+    return out
+
+
 def _check_receita_reconhecida(rows: Iterable[dict], ctx: QualityContext) -> list[Violation]:
     out: list[Violation] = []
     for r in rows:
@@ -240,6 +261,8 @@ _DISPATCH = {
     "fatura_item": _check_fatura_item,
     "recebimento": _check_recebimento,
     "receita_reconhecida": _check_receita_reconhecida,
+    # Coparticipação V1
+    "coparticipacao_guia": _check_coparticipacao_guia,
 }
 
 

@@ -174,7 +174,10 @@ fields:
     nullable: true
     required_for: []
     classification: operational
-    description: "Guia de origem. Guia autorizada NÃO é conta apresentada nem paga."
+    description: >
+      Guia de origem (código NÃO global: vale dentro de tenant × fonte). Liga o item à
+      coparticipação apurada no nível da guia (coparticipacao_guia). Guia autorizada NÃO é
+      conta apresentada nem paga.
     example: "G-2026-000123"
     typical_source: "autorização / TISS"
     transformation: "-"
@@ -214,7 +217,7 @@ fields:
     nullable: true
     required_for: []
     classification: internal
-    description: "DERIVADO: informado (valor_pago veio da origem) | derivado (apresentado − glosado). valor_pago = valor APROVADO após glosa, não pago em caixa."
+    description: "DERIVADO: informado (veio da origem) | ajustado (origem líquida de coparticipação + coparticipação do item) | derivado (apresentado − glosado). valor_pago = valor APROVADO após glosa e ANTES da coparticipação, não pago em caixa."
     example: "informado"
     typical_source: "derivado"
     transformation: "Silver"
@@ -264,27 +267,47 @@ fields:
     nullable: false
     required_for: [explicacao_coparticipacao]
     classification: operational
-    description: "Parcela de valor_pago cobrada do beneficiário. 0 quando não há coparticipação."
-    example: 0.00
-    typical_source: "faturamento / regra do plano"
-    transformation: "coalesce(campo da conta, valor_pago * plano.percentual_coparticipacao quando elegível)"
-    quality_rules: [coparticipacao_acima_permitido]
+    description: >
+      Coparticipação JÁ APURADA pela origem para o ITEM (granularidade preferencial). O
+      W2Health não calcula a coparticipação (nenhum percentual do plano é aplicado). Ausente
+      na origem = não informada no item (gravado 0, granularidade nula) — não é erro.
+    example: 20.00
+    typical_source: "sistema de gestão da operadora"
+    transformation: "-; ausente → 0 com granularidade nula"
+    quality_rules: [coparticipacao_acima_permitido, granularidade_coparticipacao_incoerente]
+  - name: granularidade_coparticipacao
+    type: string
+    nullable: true
+    required_for: []
+    classification: internal
+    description: >
+      item (valor apurado no item, inclusive 0) | guia (o item não traz valor: ele está em
+      coparticipacao_guia; valor do item tem de ser 0) | nulo (não informado). Vazio na
+      origem: item quando valor_coparticipacao veio. Linhas anteriores à V1 ficam nulas.
+    example: "item"
+    typical_source: "integrador"
+    transformation: "derivado na Silver quando ausente"
+    quality_rules: [granularidade_coparticipacao_incoerente]
   - name: valor_pago
     type: numeric
     nullable: false
     required_for: [ALL]
     classification: operational
-    description: "valor_apresentado - valor_glosado (pago ao prestador)."
+    description: >
+      Valor APROVADO = valor_apresentado − valor_glosado, ANTES da coparticipação. O que o
+      campo da ORIGEM representa é declarado no mapping (financeiro.valor_pago =
+      antes_coparticipacao | liquido_coparticipacao); líquido → a Silver soma de volta a
+      coparticipação do item. Comportamento da outra semântica = ERROR (bloqueia a carga).
     example: 4020.00
     typical_source: "conta"
-    transformation: "coalesce(campo da conta, valor_apresentado - valor_glosado)"
-    quality_rules: [valor_negativo]
+    transformation: "coalesce(campo da conta [+ coparticipação do item se líquido], valor_apresentado - valor_glosado)"
+    quality_rules: [valor_negativo, semantica_valor_pago_divergente, valor_pago_semantica_indeterminada]
   - name: despesa_liquida
     type: numeric
     nullable: true
     required_for: []
     classification: operational
-    description: "DERIVADA: valor_apresentado - valor_glosado - valor_coparticipacao. Calculada na Gold; não precisa vir da origem."
+    description: "DERIVADA: valor_apresentado - valor_glosado - coparticipação pela precedência guia × item (app/analytics/coparticipacao.py). Calculada na Gold; não precisa vir da origem — nunca desconta duas vezes."
     example: 4020.00
     typical_source: "derivado"
     transformation: "valor_apresentado - valor_glosado - valor_coparticipacao"

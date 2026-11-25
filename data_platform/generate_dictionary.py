@@ -26,7 +26,7 @@ ORDEM = [
     "tenant", "competencia", "beneficiario", "plano", "contrato", "plano_contrato", "prestador",
     "vinculo_beneficiario", "especialidade", "procedimento", "preco_contratado",
     "evento_assistencial", "receita", "empresa", "empresa_contrato", "fatura", "fatura_item",
-    "recebimento", "receita_reconhecida", "glosa", "coparticipacao",
+    "recebimento", "receita_reconhecida", "coparticipacao_guia", "glosa",
 ]
 
 

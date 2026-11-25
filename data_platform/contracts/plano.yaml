@@ -62,9 +62,9 @@ fields:
   - name: tem_coparticipacao
     type: bool
     nullable: false
-    required_for: [explicacao_coparticipacao]
+    required_for: []
     classification: operational
-    description: "Se o plano cobra coparticipação."
+    description: "INFORMATIVO: se o plano cobra coparticipação. Não é usado em cálculo — a coparticipação vem apurada da origem (Coparticipação V1)."
     example: true
     typical_source: "cadastro de produtos / nota técnica"
     transformation: "-"
@@ -72,9 +72,9 @@ fields:
   - name: percentual_coparticipacao
     type: numeric
     nullable: true
-    required_for: [explicacao_coparticipacao]
+    required_for: []
     classification: operational
-    description: "Fração (0-1) cobrada do beneficiário sobre eventos elegíveis, quando não vier por evento."
+    description: "INFORMATIVO/legado: fração (0-1) do cadastro de produtos. NÃO é usado para derivar coparticipação — o W2Health não calcula coparticipação contratual."
     example: 0.30
     typical_source: "cadastro de produtos"
     transformation: "-"

@@ -23,6 +23,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from app.analytics import coparticipacao as cop
 from app.data_platform.canonical import MACRORREGIAO_UF
 from app.data_platform.mapping import EntityResult, Mapping
 from app.data_platform.paths import data_platform_dir
@@ -33,7 +34,8 @@ _SAMPLE = 5
 #: campos RECOMENDADOS cuja cobertura é reportada (INFO) — docs/DATA_CONTRACT.md
 COBERTURA = {
     "evento_assistencial": ("valor_glosado", "valor_coparticipacao", "especialidade_codigo",
-                            "estabelecimento_codigo", "prestador_solicitante_codigo"),
+                            "estabelecimento_codigo", "prestador_solicitante_codigo",
+                            "numero_guia", "granularidade_coparticipacao"),
     "preco_contratado": ("tipo_remuneracao", "vigencia_fim"),
     "fatura": ("data_vencimento", "status"),
     "receita_reconhecida": ("contrato_codigo", "plano_codigo", "numero_documento"),
@@ -294,6 +296,14 @@ def evaluate(mapping: Mapping, results: dict[str, EntityResult], files_present: 
             if sev == ERROR:
                 rejeitadas |= {a["_line"] for a in amostras}
 
+        # 5a. Coparticipação V1 — semântica do valor pago e coerência guia × itens
+        if entity == "evento_assistencial":
+            _semantica_valor_pago(report, rows, rejeitadas, mapping.semantica_valor_pago)
+        if entity == "coparticipacao_guia":
+            ev = report.entities.get("evento_assistencial")
+            _coparticipacao_guia(report, rows, rejeitadas, ev.valid_rows if ev else [],
+                                 existing_codes.get("_guias", {}))
+
         # 6. coberturas (INFO)
         for campo in COBERTURA.get(entity, ()):
             preenchidos = sum(1 for r in rows if r.get(campo) not in (None, ""))
@@ -329,6 +339,95 @@ def evaluate(mapping: Mapping, results: dict[str, EntityResult], files_present: 
     return report
 
 
+def _copart_informada(r: dict) -> bool:
+    gran = r.get("granularidade_coparticipacao")
+    return gran == "item" or (gran is None and float(r.get("valor_coparticipacao") or 0) != 0)
+
+
+def _semantica_valor_pago(report: QualityReport, rows: list[dict], rejeitadas: set[int],
+                          semantica: str) -> None:
+    """O canônico guarda o aprovado ANTES da coparticipação (apresentado − glosado). Nos
+    itens com coparticipação informada, o `valor_pago` (já normalizado pela semântica do
+    mapping) tem de bater com isso; se bater com a OUTRA semântica, o mapping declarou errado
+    e a carga é bloqueada — publicar descontaria a coparticipação duas vezes (ou nenhuma)."""
+    trocada, indeterminada = [], []
+    for r in rows:
+        if r["_line"] in rejeitadas or r.get("valor_pago_origem") not in ("informado", "ajustado"):
+            continue
+        copart = float(r.get("valor_coparticipacao") or 0)
+        if copart == 0 or r.get("granularidade_coparticipacao") != "item":
+            continue
+        d = float(r["valor_pago"]) - (float(r["valor_apresentado"]) - float(r.get("valor_glosado") or 0))
+        if abs(d) <= cop.TOL:
+            continue
+        if abs(d + copart) <= cop.TOL or abs(d - copart) <= cop.TOL:
+            trocada.append(r)
+        else:
+            indeterminada.append(r)
+    outra = ("liquido_coparticipacao" if semantica == "antes_coparticipacao"
+             else "antes_coparticipacao")
+    _add(report, "semantica_valor_pago_divergente", ERROR, "evento_assistencial",
+         f"valor_pago se comporta como '{outra}', mas o mapping declara '{semantica}' "
+         "(financeiro.valor_pago) — a coparticipação seria descontada duas vezes ou nenhuma",
+         trocada, len(rows))
+    rejeitadas |= {r["_line"] for r in trocada}
+    _add(report, "valor_pago_semantica_indeterminada", WARNING, "evento_assistencial",
+         "valor_pago ≠ apresentado − glosado (com ou sem a coparticipação) — a despesa "
+         "líquida usa apresentado − glosado − coparticipação; conferir a origem",
+         indeterminada, len(rows))
+
+
+def _coparticipacao_guia(report: QualityReport, rows: list[dict], rejeitadas: set[int],
+                         eventos: list[dict], persistidas: dict[str, set]) -> None:
+    """Guia existe (itens no lote ou já carregados pela mesma conexão), competência coerente
+    com os itens e reconciliação guia × itens no lote. A situação AUTORITATIVA é calculada
+    na Gold sobre tudo o que está carregado (ver app/analytics/coparticipacao.py)."""
+    meses_lote = {e["competencia"] for e in eventos}
+    itens: dict[str, list[dict]] = {}
+    for e in eventos:
+        if e.get("numero_guia"):
+            itens.setdefault(e["numero_guia"], []).append(e)
+    fora_do_lote = {g: {c for c in comps if c not in meses_lote} for g, comps in persistidas.items()}
+
+    inexistente = [r for r in rows if r["_line"] not in rejeitadas
+                   and not itens.get(r["numero_guia"]) and not fora_do_lote.get(r["numero_guia"])]
+    _add(report, "coparticipacao_guia_inexistente", ERROR, "coparticipacao_guia",
+         "guia sem nenhum item (evento) carregado pela mesma fonte — envie os itens no mesmo "
+         "pacote ou antes", inexistente, len(rows))
+    rejeitadas |= {r["_line"] for r in inexistente}
+
+    validas = [r for r in rows if r["_line"] not in rejeitadas]
+    comp_ruim = [r for r in validas
+                 if r["competencia"] not in ({e["competencia"] for e in itens.get(r["numero_guia"], [])}
+                                             | fora_do_lote.get(r["numero_guia"], set()))]
+    _add(report, "coparticipacao_competencia_divergente", WARNING, "coparticipacao_guia",
+         "competência da coparticipação da guia diferente da de todos os seus itens — o valor "
+         "fica na competência informada para a guia", comp_ruim, len(rows))
+
+    cab: dict[str, list[dict]] = {}
+    for r in validas:
+        cab.setdefault(r["numero_guia"], []).append(r)
+    divergentes, parciais = [], []
+    for g, linhas in cab.items():
+        if fora_do_lote.get(g):  # itens em outras competências: só a Gold vê a guia inteira
+            continue
+        its = itens.get(g, [])
+        inf = [e for e in its if _copart_informada(e)]
+        sit = cop.classificar(len(its), len(inf), sum(float(e["valor_coparticipacao"]) for e in inf),
+                              sum(float(r["valor_coparticipacao"]) for r in linhas))
+        if sit == cop.DIVERGENTE:
+            divergentes += linhas
+        elif sit == cop.PARCIAL:
+            parciais += linhas
+    _add(report, "coparticipacao_guia_divergente", WARNING, "coparticipacao_guia",
+         "soma dos itens ≠ coparticipação da guia — vale a GUIA no consolidado; os itens dessa "
+         "guia não detalham procedimento (nada é distribuído)", divergentes, len(rows))
+    if parciais:
+        _add(report, "coparticipacao_guia_parcial", INFO, "coparticipacao_guia",
+             f"{len({r['numero_guia'] for r in parciais})} guia(s) com detalhamento parcial — "
+             "vale a guia no consolidado; a diferença fica sem procedimento", parciais, len(rows))
+
+
 _DESCR = {
     "valor_negativo": "valor monetário negativo",
     "glosa_maior_que_apresentado": "glosa maior que o valor apresentado",
@@ -344,6 +443,7 @@ _DESCR = {
     "unidade_cobranca_inconsistente": "unidade de cobrança sem (ou com mais de um) código correspondente",
     "fatura_total_inconsistente": "valor total do documento ≠ bruto − desconto + acréscimo",
     "receita_nivel_ambiguo": "receita com contrato e empresa ao mesmo tempo",
+    "granularidade_coparticipacao_incoerente": "item com granularidade 'guia' trazendo coparticipação própria",
 }
 
 

@@ -48,8 +48,13 @@ CAPABILITIES_READY → HOMOLOGATED → ACTIVE`.
 
 - **Competência**: de *atendimento*, *apresentação* ou *pagamento*? Se o arquivo não trouxer
   a competência, o contrato operacional usa o mês de `data_evento` — registrar a escolha.
-- **Valor pago**: vem pronto ou é derivado (`apresentado − glosado`)?
-- **Coparticipação**: vem por evento? Se não, fica 0 (cobertura registrada no DQ).
+- **Valor pago**: vem pronto ou é derivado (`apresentado − glosado`)? Se vem, é o aprovado
+  ANTES ou JÁ LÍQUIDO da coparticipação? Registrar em `financeiro.valor_pago` do mapping —
+  a DQ bloqueia a carga se os dados se comportarem como a outra semântica.
+- **Coparticipação** ([COPARTICIPACAO_V1.md](COPARTICIPACAO_V1.md)): o W2Health recebe o valor **já apurado** pela operadora (não
+  calcula). Em que nível a origem guarda — item, guia, ou os dois? Se os dois, qual é a
+  fonte da verdade quando divergem (o produto usa a guia)? Ajustes e estornos têm
+  identificador próprio? Ausente = não informada (não é erro).
 - **Limite de rejeição** (`max_rejected_ratio`): padrão 0. Aumentar só com aceite explícito.
 - **Tolerâncias de reconciliação**: padrão 0. Mudança exige justificativa.
 - **Glosa tardia / reprocessamento**: quais competências podem ser reenviadas.

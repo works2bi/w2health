@@ -73,8 +73,8 @@ Sensibilidade: `interno` · `operacional` · **dado pessoal** (LGPD) · **dado d
 | `codigo` | string | sim | Código do produto na operadora / registro ANS. Único por tenant. | cadastro de produtos | operacional | — |
 | `nome` | string | sim | Nome comercial do plano. | cadastro de produtos | operacional | — |
 | `segmentacao` | string | não | ambulatorial / hospitalar / completo (segmentação assistencial ANS). | cadastro / registro ANS | operacional | — |
-| `tem_coparticipacao` | bool | explicacao_coparticipacao | Se o plano cobra coparticipação. | cadastro de produtos / nota técnica | operacional | — |
-| `percentual_coparticipacao` | numeric | explicacao_coparticipacao | Fração (0-1) cobrada do beneficiário sobre eventos elegíveis, quando não vier por evento. | cadastro de produtos | operacional | — |
+| `tem_coparticipacao` | bool | não | INFORMATIVO: se o plano cobra coparticipação. Não é usado em cálculo — a coparticipação vem apurada da origem (Coparticipação V1). | cadastro de produtos / nota técnica | operacional | — |
+| `percentual_coparticipacao` | numeric | não | INFORMATIVO/legado: fração (0-1) do cadastro de produtos. NÃO é usado para derivar coparticipação — o W2Health não calcula coparticipação contratual. | cadastro de produtos | operacional | — |
 
 ## contrato
 
@@ -224,18 +224,19 @@ Sensibilidade: `interno` · `operacional` · **dado pessoal** (LGPD) · **dado d
 | `competencia` | date | sim | Mês de referência (1º dia). Pode ser competência de pagamento OU de atendimento — DECISÃO por cliente, documentar. | derivado ou campo da conta | interno | competencia_invalida |
 | `competencia_apresentacao` | date | não | Competência em que a conta foi APRESENTADA pelo prestador (Consolidação V1). | processamento de contas | interno | — |
 | `competencia_pagamento` | date | não | Competência de PAGAMENTO/contabilização (Consolidação V1). A competência analítica é `competencia` (decisão de onboarding no mapping). | contas a pagar / contabilidade | interno | — |
-| `numero_guia` | string | não | Guia de origem. Guia autorizada NÃO é conta apresentada nem paga. | autorização / TISS | operacional | — |
+| `numero_guia` | string | não | Guia de origem (código NÃO global: vale dentro de tenant × fonte). Liga o item à coparticipação apurada no nível da guia (coparticipacao_guia). Guia autorizada NÃO é conta apresentada nem paga. | autorização / TISS | operacional | — |
 | `numero_conta` | string | não | Conta médica (cabeçalho) à qual o item pertence. O grão do evento é o ITEM. | contas médicas | operacional | — |
 | `unidade_medida` | string | não | Unidade de `quantidade` (sessão, diária, unidade, ml...). | conta | operacional | — |
 | `natureza_lancamento` | string | não | normal / estorno / ajuste / cancelamento. Vazio = normal. Estorno/ajuste/cancelamento admitem valor negativo. | processamento de contas | operacional | valor_negativo |
-| `valor_pago_origem` | string | não | DERIVADO: informado (valor_pago veio da origem) / derivado (apresentado − glosado). valor_pago = valor APROVADO após glosa, não pago em caixa. | derivado | interno | — |
+| `valor_pago_origem` | string | não | DERIVADO: informado (veio da origem) / ajustado (origem líquida de coparticipação + coparticipação do item) / derivado (apresentado − glosado). valor_pago = valor APROVADO após glosa e ANTES da coparticipação, não pago em caixa. | derivado | interno | — |
 | `tipo_atendimento` | string | loss_ratio | consulta / exame / terapia / pronto_socorro / internacao / cirurgia / opme. | conta / regra de negócio | operacional | — |
 | `quantidade` | int | não | Quantidade do item (sessões, diárias...). | conta | operacional | — |
 | `valor_apresentado` | numeric | sim | Despesa BRUTA apresentada pelo prestador. | conta médica | operacional | valor_negativo |
 | `valor_glosado` | numeric | explicacao_glosa | Parcela glosada (não paga ao prestador). | processamento de contas / auditoria | operacional | valor_negativo, glosa_maior_que_apresentado |
-| `valor_coparticipacao` | numeric | explicacao_coparticipacao | Parcela de valor_pago cobrada do beneficiário. 0 quando não há coparticipação. | faturamento / regra do plano | operacional | coparticipacao_acima_permitido |
-| `valor_pago` | numeric | sim | valor_apresentado - valor_glosado (pago ao prestador). | conta | operacional | valor_negativo |
-| `despesa_liquida` | numeric | não | DERIVADA: valor_apresentado - valor_glosado - valor_coparticipacao. Calculada na Gold; não precisa vir da origem. | derivado | operacional | despesa_liquida_inconsistente |
+| `valor_coparticipacao` | numeric | explicacao_coparticipacao | Coparticipação JÁ APURADA pela origem para o ITEM (granularidade preferencial). O W2Health não calcula a coparticipação (nenhum percentual do plano é aplicado). Ausente na origem = não informada no item (gravado 0, granularidade nula) — não é erro. | sistema de gestão da operadora | operacional | coparticipacao_acima_permitido, granularidade_coparticipacao_incoerente |
+| `granularidade_coparticipacao` | string | não | item (valor apurado no item, inclusive 0) / guia (o item não traz valor: ele está em coparticipacao_guia; valor do item tem de ser 0) / nulo (não informado). Vazio na origem: item quando valor_coparticipacao veio. Linhas anteriores à V1 ficam nulas. | integrador | interno | granularidade_coparticipacao_incoerente |
+| `valor_pago` | numeric | sim | Valor APROVADO = valor_apresentado − valor_glosado, ANTES da coparticipação. O que o campo da ORIGEM representa é declarado no mapping (financeiro.valor_pago = antes_coparticipacao / liquido_coparticipacao); líquido → a Silver soma de volta a coparticipação do item. Comportamento da outra semântica = ERROR (bloqueia a carga). | conta | operacional | valor_negativo, semantica_valor_pago_divergente, valor_pago_semantica_indeterminada |
+| `despesa_liquida` | numeric | não | DERIVADA: valor_apresentado - valor_glosado - coparticipação pela precedência guia × item (app/analytics/coparticipacao.py). Calculada na Gold; não precisa vir da origem — nunca desconta duas vezes. | derivado | operacional | despesa_liquida_inconsistente |
 
 > Entidade mais volumosa. Glosas que chegam DEPOIS (reprocessamento) e reversões de glosa são tratadas por UPSERT na business key + reprocesso do lote — ver docs/INTEGRATION_GUIDE.md § Histórico. `competencia` de atendimento vs. de pagamento é uma decisão de onboarding que muda o resultado e precisa ficar registrada por cliente.
 
@@ -385,6 +386,25 @@ Sensibilidade: `interno` · `operacional` · **dado pessoal** (LGPD) · **dado d
 
 > Consolidação do canônico V1 — substitui o layout `receita_contrato` (v1.2, nunca populado, que admitia rateio como "metodologia"). RATEIO É PROIBIDO: receita de empresa sem detalhamento fica no nível `empresa`; código sem cadastro, em `nao_atribuida` — ambas contam na receita da operadora e NUNCA na sinistralidade de contrato. Fonte da receita da operadora por competência: reconhecida, se existir; senão a legada (`receita`, competência × plano) — nunca as duas somadas; divergência entre elas reprova a carga e bloqueia a sinistralidade da competência. Ver docs/REGRAS_RECEITA_E_FATURAMENTO.md.
 
+## coparticipacao_guia
+
+*Grão:* 1 linha por LANÇAMENTO de coparticipação apurado pela origem no nível da GUIA (sem procedimento)  
+*Chave primária:* `tenant_id, id_coparticipacao_guia`  
+*Chaves de negócio:* (tenant_id, source_connection_id, source_record_id)  
+*Carga:* COMPETENCIA_SNAPSHOT
+
+| Campo | Tipo | Obrig. | Descrição | Origem típica | Sensibilidade | Regras DQ |
+|---|---|---|---|---|---|---|
+| `tenant_id` | string | sim | Cliente. | constante | interno | tenant_id_ausente |
+| `id_coparticipacao_guia` | bigint | explicacao_coparticipacao | Surrogate key. | gerado | interno | — |
+| `source_record_id` | string | explicacao_coparticipacao | Identificador ESTÁVEL do lançamento na origem. Ajuste e estorno são lançamentos próprios (id próprio) — nunca sobrescrevem o lançamento original. | faturamento de coparticipação / contas médicas | operacional | chave_duplicada |
+| `numero_guia` | string | explicacao_coparticipacao | Guia dos itens (mesmo valor de evento_assistencial.numero_guia, mesma fonte). O código NÃO é global: a chave é tenant × fonte × guia. A guia precisa ter ao menos um item carregado (neste pacote ou antes). | autorização / TISS / contas médicas | operacional | coparticipacao_guia_inexistente |
+| `competencia` | date | explicacao_coparticipacao | Competência de referência do fato financeiro, na MESMA base analítica dos eventos (decisão de onboarding). Diferente da competência de todos os itens = WARNING. | contas médicas | interno | competencia_invalida, coparticipacao_competencia_divergente |
+| `valor_coparticipacao` | numeric | explicacao_coparticipacao | Coparticipação JÁ APURADA pela origem para a guia (o W2Health não calcula nem valida a regra contratual). Negativo só em estorno/ajuste/cancelamento. Apurado não é faturado nem recebido (ver fatura_item natureza 'coparticipacao' e recebimento). | sistema de gestão da operadora | operacional | valor_negativo, coparticipacao_guia_divergente |
+| `natureza_lancamento` | string | não | normal / estorno / ajuste / cancelamento. Vazio = normal. | processamento de contas | operacional | valor_negativo |
+
+> Granularidade GUIA (alternativa); a preferencial é o ITEM (evento_assistencial .valor_coparticipacao com granularidade_coparticipacao = item). Precedência por guia (app/analytics/coparticipacao.py; docs/COPARTICIPACAO_V1.md): itens completos e iguais à guia → valem os itens; só guia, detalhamento parcial ou divergência → vale a guia no consolidado e a diferença fica SEM procedimento (nunca distribuída). Cabeçalho e itens nunca são somados. Substitui o antigo contrato `coparticipacao` (componente derivado do percentual do plano), que nunca foi implementado e foi descontinuado.
+
 ## glosa
 
 *Grão:* atributo do evento_assistencial (valor_glosado) + eventual detalhe de motivo  
@@ -398,17 +418,3 @@ Sensibilidade: `interno` · `operacional` · **dado pessoal** (LGPD) · **dado d
 | `motivo_glosa` | string | não | Código/descrição do motivo (RECOMENDADO — habilita 'explicação por motivo de glosa', fora do escopo v1.2). | auditoria | operacional | — |
 
 > A glosa entra no W2Health como `eventos_assistenciais.valor_glosado`. A decomposição bruta → glosas → líquida acontece na Gold (agg_*). Reversão de glosa: reprocessar o evento com o novo `valor_glosado` (a business key não muda).
-
-## coparticipacao
-
-*Grão:* atributo do evento_assistencial (valor_coparticipacao)  
-*Chave primária:* `tenant_id, id_evento`  
-*Chaves de negócio:* (tenant_id, source_system, source_record_id)  
-*Carga:* acompanha evento_assistencial
-
-| Campo | Tipo | Obrig. | Descrição | Origem típica | Sensibilidade | Regras DQ |
-|---|---|---|---|---|---|---|
-| `valor_coparticipacao` | numeric | explicacao_coparticipacao | Parcela de valor_pago cobrada do beneficiário. Reduz a despesa LÍQUIDA da operadora. Se a origem não traz por evento, derivar: valor_pago * plano.percentual_coparticipacao para tipos elegíveis (consulta/exame/terapia/pronto_socorro), 0 caso contrário. | faturamento; ou derivada da regra do plano | operacional | coparticipacao_acima_permitido |
-| `origem_dado` | string | não | faturada / derivada — RECOMENDADO para não confundir número real com estimado. | conector | interno | — |
-
-> Regra de elegibilidade por tipo de atendimento e percentual são do cadastro de produtos (`plano.tem_coparticipacao` / `percentual_coparticipacao`). Coparticipação NUNCA incide sobre internação/cirurgia/OPME no modelo sintético — confirmar a regra real por cliente.

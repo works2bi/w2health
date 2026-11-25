@@ -1,0 +1,4 @@
+id_lancamento;competencia;cod_contrato;cod_plano;cod_empresa;natureza;nr_documento;qtd_vidas;vl_reconhecido
+RR-202603-001;2026-03;CT-1001;PL-ESS;;contraprestacao;FAT-CT1001-202603;1;300,00
+RR-202603-002;2026-03;CT-1002;PL-ESS;;contraprestacao;;1;300,00
+RR-202603-003;2026-03;;;EMP-BETA;contraprestacao;FAT-EMPBETA-202603;1;300,00

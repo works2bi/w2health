@@ -29,7 +29,7 @@ from app.models.catalog import (
     Regiao,
 )
 from app.models.config import RegraAlerta
-from app.models.events import EventoAssistencial
+from app.models.events import CoparticipacaoGuia, EventoAssistencial
 from app.models.financeiro import (
     Empresa,
     EmpresaContrato,
@@ -92,6 +92,7 @@ __all__ = [
     "Beneficiario",
     "BeneficiarioVinculo",
     "Receita",
+    "CoparticipacaoGuia",
     "EventoAssistencial",
     "Empresa",
     "EmpresaContrato",

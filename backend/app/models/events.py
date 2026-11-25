@@ -35,6 +35,9 @@ class EventoAssistencial(TenantMixin, LineageMixin, Base):
         Index("uq_eventos_tenant_fonte_registro", "tenant_id", "source_connection_id",
               "source_record_id", unique=True,
               postgresql_where=text("source_record_id IS NOT NULL")),
+        # Coparticipação V1 — precedência guia × item na Gold
+        Index("ix_eventos_tenant_fonte_guia", "tenant_id", "source_connection_id", "numero_guia",
+              postgresql_where=text("numero_guia IS NOT NULL")),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -88,6 +91,40 @@ class EventoAssistencial(TenantMixin, LineageMixin, Base):
     valor_glosado: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=0)
     valor_pago: Mapped[Decimal] = mapped_column(Numeric(14, 2))
     valor_coparticipacao: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=0)
+    # Coparticipação V1 — onde a origem apurou a coparticipação deste item:
+    #   item = valor apurado NO ITEM (inclusive zero) | guia = o item não traz valor, ele
+    #   está em `coparticipacoes_guia` | nulo = não informado (linhas anteriores seguem
+    #   como antes). Ver docs/COPARTICIPACAO_V1.md.
+    granularidade_coparticipacao: Mapped[str | None] = mapped_column(String(5), nullable=True)
 
     # Rótulo do cenário sintético que injetou/alterou a linha (apenas QA/testes).
     cenario_tag: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+
+
+class CoparticipacaoGuia(TenantMixin, LineageMixin, Base):
+    """Coparticipação já apurada pela origem no nível da GUIA (Coparticipação V1).
+
+    Sem procedimento: o W2Health conhece o total da guia, não a distribuição entre os
+    itens — e nunca a distribui. Liga-se aos itens por (tenant, conexão de origem,
+    `numero_guia`); o código da guia não é global. Ajustes e estornos são lançamentos
+    próprios (`source_record_id` distinto, `natureza_lancamento`). A precedência guia ×
+    item é aplicada na Gold (`app.analytics.coparticipacao`) — cabeçalho e itens nunca
+    são somados como fatos independentes.
+    """
+
+    __tablename__ = "coparticipacoes_guia"
+    __table_args__ = (
+        Index("ix_copguia_tenant_competencia", "tenant_id", "competencia"),
+        Index("ix_copguia_tenant_fonte_guia", "tenant_id", "source_connection_id", "numero_guia"),
+        Index("uq_copguia_tenant_fonte_registro", "tenant_id", "source_connection_id",
+              "source_record_id", unique=True,
+              postgresql_where=text("source_record_id IS NOT NULL")),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    numero_guia: Mapped[str] = mapped_column(String(60))
+    # competência de referência do fato financeiro (mesma base analítica dos eventos)
+    competencia: Mapped[date] = mapped_column(Date)
+    valor_coparticipacao: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    # normal | estorno | ajuste | cancelamento — vazio = normal; os três últimos admitem negativo
+    natureza_lancamento: Mapped[str | None] = mapped_column(String(14), nullable=True)

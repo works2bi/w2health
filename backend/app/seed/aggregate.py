@@ -11,6 +11,11 @@ v1.2:
     que segue sendo `Σ valor_pago`);
   * nova `agg_contrato_competencia` — base de Contract Intelligence, **sem receita/
     sinistralidade próprias**.
+
+Coparticipação V1: toda despesa vem da CTE `ev` (`app.analytics.coparticipacao`) — eventos
+com a coparticipação pela precedência guia × item, mais as linhas financeiras da guia (sem
+procedimento). Eventos são contados com `COUNT(e.id)`; as dimensões de DETALHE
+(procedimento, grupo, especialidade, tipo, prestador) não recebem a linha da guia.
 """
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ from __future__ import annotations
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.analytics import coparticipacao as cop
 from app.core.tenant import DEFAULT_TENANT
 from app.core.thresholds import ALTO_CUSTO_MES  # limiar (R$/mês) de "beneficiário de alto custo"
 
@@ -73,6 +79,10 @@ _DIMENSOES: dict[str, tuple[str, str, str]] = {
         "COALESCE(ct.nome, 'Não atribuído')",
     ),
 }
+#: dimensões de detalhe do item: a coparticipação da guia sem item nunca entra nelas
+_DIM_DETALHE = frozenset({"grupo_despesa", "tipo_atendimento", "especialidade", "procedimento",
+                          "prestador"})
+_EV = cop.cte_eventos("tenant")
 
 #: janela de dados do PRÓPRIO tenant (o calendário `competencias` é global)
 _SQL_JANELA = """c.competencia BETWEEN
@@ -148,8 +158,9 @@ def rebuild_aggregations(session: Session, tenant_id: str = DEFAULT_TENANT) -> d
                  beneficiarios_ativos, exposicao_beneficiario_mes, eventos, custo_pmpm,
                  receita_media_beneficiario, fonte_receita, receita_status, receita_legada,
                  receita_atribuida_contrato, receita_empresa_nao_detalhada,
-                 receita_nao_atribuida, cobertura_receita_contratual)
-            WITH {_SQL_VIDAS_CTE},
+                 receita_nao_atribuida, cobertura_receita_contratual,
+                 coparticipacao_sem_item, guias_coparticipacao_divergentes)
+            WITH {_EV}, {cop.cte_resumo_por_competencia("tenant")}, {_SQL_VIDAS_CTE},
             vidas_total AS (SELECT competencia, SUM(vidas) AS vidas FROM vidas_ctr GROUP BY competencia),
             rl AS (
                 SELECT competencia, SUM(receita_contraprestacao) AS receita,
@@ -188,34 +199,36 @@ def rebuild_aggregations(session: Session, tenant_id: str = DEFAULT_TENANT) -> d
                 CAST(:tenant AS varchar),
                 c.competencia,
                 COALESCE(rc.receita, 0)                                   AS receita,
-                COALESCE(ev.despesa_bruta, 0)                             AS despesa_bruta,
-                COALESCE(ev.glosas, 0)                                    AS glosas,
-                COALESCE(ev.coparticipacao, 0)                            AS coparticipacao,
-                COALESCE(ev.despesa_liquida, 0)                           AS despesa_liquida,
+                COALESCE(dsp.despesa_bruta, 0)                            AS despesa_bruta,
+                COALESCE(dsp.glosas, 0)                                   AS glosas,
+                COALESCE(dsp.coparticipacao, 0)                           AS coparticipacao,
+                COALESCE(dsp.despesa_liquida, 0)                          AS despesa_liquida,
                 CASE WHEN COALESCE(rc.receita,0) > 0
-                     THEN COALESCE(ev.despesa_bruta,0) / rc.receita * 100 ELSE 0 END,
+                     THEN COALESCE(dsp.despesa_bruta,0) / rc.receita * 100 ELSE 0 END,
                 CASE WHEN COALESCE(rc.receita,0) > 0
-                     THEN COALESCE(ev.despesa_liquida,0) / rc.receita * 100 ELSE 0 END,
+                     THEN COALESCE(dsp.despesa_liquida,0) / rc.receita * 100 ELSE 0 END,
                 COALESCE(rc.expo, 0),
                 COALESCE(rc.expo, 0),
-                COALESCE(ev.eventos, 0),
+                COALESCE(dsp.eventos, 0),
                 CASE WHEN COALESCE(rc.expo,0) > 0
-                     THEN COALESCE(ev.despesa_liquida,0) / rc.expo ELSE 0 END,
+                     THEN COALESCE(dsp.despesa_liquida,0) / rc.expo ELSE 0 END,
                 CASE WHEN COALESCE(rc.expo,0) > 0
                      THEN COALESCE(rc.receita,0) / rc.expo ELSE 0 END,
                 rc.fonte, rc.status, rc.legada,
-                COALESCE(rc.atrib, 0), COALESCE(rc.emp, 0), COALESCE(rc.na, 0), rc.cobertura
+                COALESCE(rc.atrib, 0), COALESCE(rc.emp, 0), COALESCE(rc.na, 0), rc.cobertura,
+                COALESCE(cc.sem_item, 0), COALESCE(cc.divergentes, 0)
             FROM competencias c
             LEFT JOIN rc ON rc.competencia = c.competencia
+            LEFT JOIN cop_comp cc ON cc.competencia = c.competencia
             LEFT JOIN (
-                SELECT competencia,
-                       SUM(valor_apresentado)                                       AS despesa_bruta,
-                       SUM(valor_glosado)                                           AS glosas,
-                       SUM(valor_coparticipacao)                                    AS coparticipacao,
-                       SUM(valor_apresentado - valor_glosado - valor_coparticipacao) AS despesa_liquida,
-                       COUNT(*)                                                     AS eventos
-                FROM eventos_assistenciais WHERE tenant_id = :tenant GROUP BY competencia
-            ) ev ON ev.competencia = c.competencia
+                SELECT e.competencia,
+                       SUM(e.valor_apresentado)                                         AS despesa_bruta,
+                       SUM(e.valor_glosado)                                             AS glosas,
+                       SUM(e.valor_coparticipacao)                                      AS coparticipacao,
+                       SUM(e.valor_apresentado - e.valor_glosado - e.valor_coparticipacao) AS despesa_liquida,
+                       COUNT(e.id)                                                      AS eventos
+                FROM ev e GROUP BY e.competencia
+            ) dsp ON dsp.competencia = c.competencia
             -- Fase 2: só a janela de dados do PRÓPRIO tenant (o calendário é global)
             WHERE {_SQL_JANELA}
             """
@@ -225,6 +238,7 @@ def rebuild_aggregations(session: Session, tenant_id: str = DEFAULT_TENANT) -> d
 
     # ---- dimensões (com composição financeira propagada — v1.2) ----
     for dim, (joins, chave_expr, rotulo_expr) in _DIMENSOES.items():
+        so_item = "AND NOT e.linha_guia" if dim in _DIM_DETALHE else ""
         session.execute(
             text(
                 f"""
@@ -232,6 +246,7 @@ def rebuild_aggregations(session: Session, tenant_id: str = DEFAULT_TENANT) -> d
                     (tenant_id, competencia, dimensao, chave, rotulo,
                      despesa, despesa_bruta, glosas, coparticipacao, despesa_liquida,
                      eventos, quantidade, beneficiarios, custo_medio, freq_por_mil)
+                WITH {_EV}
                 SELECT
                     CAST(:tenant AS varchar),
                     e.competencia,
@@ -239,17 +254,17 @@ def rebuild_aggregations(session: Session, tenant_id: str = DEFAULT_TENANT) -> d
                     {chave_expr} AS chave,
                     MIN({rotulo_expr}) AS rotulo,
                     {_COMPOSICAO},
-                    COUNT(*) AS eventos,
+                    COUNT(e.id) AS eventos,
                     SUM(e.quantidade) AS quantidade,
                     COUNT(DISTINCT e.id_beneficiario) AS beneficiarios,
-                    CASE WHEN COUNT(*) > 0 THEN SUM(e.valor_pago) / COUNT(*) ELSE 0 END,
+                    CASE WHEN COUNT(e.id) > 0 THEN SUM(e.valor_pago) / COUNT(e.id) ELSE 0 END,
                     CASE WHEN s.exposicao_beneficiario_mes > 0
-                         THEN COUNT(*)::float / s.exposicao_beneficiario_mes * 1000 ELSE 0 END
-                FROM eventos_assistenciais e
+                         THEN COUNT(e.id)::float / s.exposicao_beneficiario_mes * 1000 ELSE 0 END
+                FROM ev e
                 {joins}
                 JOIN agg_sinistralidade_competencia s
                      ON s.competencia = e.competencia AND s.tenant_id = :tenant
-                WHERE e.tenant_id = :tenant
+                WHERE e.tenant_id = :tenant {so_item}
                 GROUP BY e.competencia, {chave_expr}, s.exposicao_beneficiario_mes
                 """
             ),
@@ -259,23 +274,24 @@ def rebuild_aggregations(session: Session, tenant_id: str = DEFAULT_TENANT) -> d
     # ---- prestador x competência ----
     session.execute(
         text(
-            """
+            f"""
             INSERT INTO agg_prestador_competencia
                 (tenant_id, competencia, id_prestador,
                  despesa, despesa_bruta, glosas, coparticipacao, despesa_liquida,
                  eventos, beneficiarios, custo_medio, participacao,
                  procedimento_top_id, procedimento_top_share)
-            WITH base AS (
+            WITH {_EV},
+            base AS (
                 SELECT e.competencia, e.id_prestador,
                        SUM(e.valor_pago) AS despesa,
                        SUM(e.valor_apresentado) AS despesa_bruta,
                        SUM(e.valor_glosado) AS glosas,
                        SUM(e.valor_coparticipacao) AS coparticipacao,
                        SUM(e.valor_apresentado - e.valor_glosado - e.valor_coparticipacao) AS despesa_liquida,
-                       COUNT(*) AS eventos,
+                       COUNT(e.id) AS eventos,
                        COUNT(DISTINCT e.id_beneficiario) AS beneficiarios
-                FROM eventos_assistenciais e
-                WHERE e.tenant_id = :tenant
+                FROM ev e
+                WHERE NOT e.linha_guia
                 GROUP BY e.competencia, e.id_prestador
             ),
             topp AS (
@@ -313,10 +329,11 @@ def rebuild_aggregations(session: Session, tenant_id: str = DEFAULT_TENANT) -> d
     # ---- beneficiário x competência (com id_contrato + composição — v1.2) ----
     session.execute(
         text(
-            """
+            f"""
             INSERT INTO agg_beneficiario_competencia
                 (tenant_id, competencia, id_beneficiario, id_contrato,
                  despesa, despesa_bruta, glosas, coparticipacao, despesa_liquida, eventos)
+            WITH {_EV}
             SELECT CAST(:tenant AS varchar), e.competencia, e.id_beneficiario,
                    MIN(e.id_contrato),
                    SUM(e.valor_pago),
@@ -324,8 +341,8 @@ def rebuild_aggregations(session: Session, tenant_id: str = DEFAULT_TENANT) -> d
                    SUM(e.valor_glosado),
                    SUM(e.valor_coparticipacao),
                    SUM(e.valor_apresentado - e.valor_glosado - e.valor_coparticipacao),
-                   COUNT(*)
-            FROM eventos_assistenciais e
+                   COUNT(e.id)
+            FROM ev e
             JOIN beneficiarios b ON b.id = e.id_beneficiario
             WHERE e.tenant_id = :tenant
             GROUP BY e.competencia, e.id_beneficiario
@@ -352,15 +369,15 @@ def rebuild_aggregations(session: Session, tenant_id: str = DEFAULT_TENANT) -> d
                  eventos, beneficiarios_com_evento, custo_pmpm, gini, top5_share,
                  n_beneficiarios_alto_custo, receita_reconhecida, sinistralidade_liquida,
                  motivo_sem_sinistralidade)
-            WITH {_SQL_VIDAS_CTE},
+            WITH {_EV}, {_SQL_VIDAS_CTE},
             ben AS (
                 SELECT e.competencia, e.id_contrato, e.id_beneficiario,
                        SUM(e.valor_pago) AS despesa, SUM(e.valor_apresentado) AS despesa_bruta,
                        SUM(e.valor_glosado) AS glosas, SUM(e.valor_coparticipacao) AS coparticipacao,
                        SUM(e.valor_apresentado - e.valor_glosado - e.valor_coparticipacao) AS despesa_liquida,
-                       COUNT(*) AS eventos
-                FROM eventos_assistenciais e
-                WHERE e.tenant_id = :tenant AND e.id_contrato IS NOT NULL
+                       COUNT(e.id) AS eventos
+                FROM ev e
+                WHERE e.id_contrato IS NOT NULL
                 GROUP BY e.competencia, e.id_contrato, e.id_beneficiario
             ),
             ben_r AS (

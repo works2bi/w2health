@@ -21,7 +21,8 @@ para conversar com o engenheiro de dados do cliente.
 | tipo_atendimento | OBRIGATÓRIO | decomposição por tipo, bridge de internações |
 | valor_apresentado, valor_pago | OBRIGATÓRIO | despesa |
 | valor_glosado | RECOMENDADO | sem ele: sem "explicação por glosa"; assume 0 |
-| valor_coparticipacao | RECOMENDADO | sem ele: derivado da regra do plano (marcado como estimado) |
+| valor_coparticipacao | RECOMENDADO | coparticipação JÁ APURADA pela origem (item); sem ela: não informada (0). Alternativa: por guia (`coparticipacao_guia`). Nunca derivada do plano — [COPARTICIPACAO_V1.md](COPARTICIPACAO_V1.md) |
+| numero_guia, granularidade_coparticipacao | RECOMENDADO se houver coparticipação por guia | liga o item ao lançamento da guia |
 | id_contrato | RECOMENDADO | sem ele: sem Contract Intelligence |
 | id_especialidade | RECOMENDADO | senão derivado do procedimento |
 | id_diagnostico (CID) | OPCIONAL | habilita análise por diagnóstico e "episódio" |
@@ -42,7 +43,8 @@ para conversar com o engenheiro de dados do cliente.
 
 ### plano
 `codigo`, `nome` OBRIGATÓRIO; `segmentacao` RECOMENDADO; `tem_coparticipacao`,
-`percentual_coparticipacao` RECOMENDADO (para derivar coparticipação por evento).
+`percentual_coparticipacao` OPCIONAIS e só informativos — a coparticipação vem apurada da
+origem e **não** é derivada do plano (Coparticipação V1).
 
 ### contrato
 `codigo`, `id_plano` OBRIGATÓRIO (se quiser Contract Intelligence); `tipo` RECOMENDADO;

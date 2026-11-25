@@ -1,8 +1,14 @@
 # Modelo Canônico V1 — Layout Oficial **Candidato**
 
+> **Para integradores, a referência passou a ser o
+> [Layout Canônico V1.1](W2HEALTH_LAYOUT_CANONICO_V1_1_INTEGRADORES.md)** (06/11/2026), com
+> auditoria em [W2HEALTH_AUDITORIA_CONTRATO_CANONICO_V1_1.md](W2HEALTH_AUDITORIA_CONTRATO_CANONICO_V1_1.md).
+> Este documento fica como histórico técnico da Consolidação V1.
+
 > **Status: CANDIDATO — NÃO HOMOLOGADO.** Ainda há divergências entre YAML, banco, pipeline e
 > cálculos (seção 5). O layout só passa a "oficial" quando a seção 5 estiver vazia.
-> Gerado em 23/10/2026 (Consolidação do canônico V1). As tabelas de campos da seção 4 são
+> Gerado em 23/10/2026 (Consolidação do canônico V1); revisado em 06/11/2026 (Coparticipação
+> V1 — [COPARTICIPACAO_V1.md](COPARTICIPACAO_V1.md)). As tabelas de campos da seção 4 são
 > geradas do **contrato operacional** (`backend/app/data_platform/canonical.py`, o que a carga
 > aceita hoje) e dos contratos YAML (`data_platform/contracts/`, sensibilidade e
 > capacidades). Dicionário completo: [DATA_DICTIONARY.md](DATA_DICTIONARY.md).
@@ -26,6 +32,7 @@ plano ──┬─ plano_contrato ─ contrato ─┬─ empresa_contrato (papel
         └─ receita (legada: competência × plano)
 evento_assistencial (item) → beneficiário, prestador (executante/estabelecimento/solicitante),
                              procedimento; contrato/plano = vínculo vigente na data (congelado)
+   └─ numero_guia ── coparticipacao_guia (lançamento da GUIA, sem procedimento; tenant × fonte × guia)
 ```
 
 | Entidade | Obrigatória na carga? | Capacidade principal |
@@ -37,12 +44,14 @@ evento_assistencial (item) → beneficiário, prestador (executante/estabelecime
 | empresa, empresa_contrato | não | agrupamento; sinistralidade de empresa |
 | fatura, fatura_item, recebimento | não | faturado × recebido (transparência) |
 | receita_reconhecida | não | sinistralidade de contrato/empresa |
+| coparticipacao_guia | não | coparticipação apurada só no nível da guia (alternativa ao item) |
 
 ## 2. Regras de competência
 
 | Fato | Competência usada nos indicadores | Preservadas |
 |---|---|---|
 | evento_assistencial | `competencia` — base definida no mapping (padrão: atendimento) | `data_evento`, `competencia_apresentacao`, `competencia_pagamento` |
+| coparticipacao_guia | `competencia` de referência do lançamento (mesma base dos eventos) | — |
 | receita_reconhecida / receita | reconhecimento | — |
 | fatura | faturamento | `data_emissao`, `data_vencimento` |
 | recebimento | recebimento | `data_recebimento` |
@@ -55,6 +64,12 @@ evento_assistencial (item) → beneficiário, prestador (executante/estabelecime
 - Evento: contrato/plano pela vigência na data do atendimento; sem vigência → não atribuído.
 - Receita reconhecida: nível derivado (seção 3 de REGRAS); sem cadastro → preservada;
   documento em dois níveis → ERROR.
+- Coparticipação (detalhe em [COPARTICIPACAO_V1.md](COPARTICIPACAO_V1.md)): valor JÁ APURADO
+  pela origem, por item (`valor_coparticipacao` + `granularidade_coparticipacao`) e/ou por guia
+  (`coparticipacao_guia`). Itens completos e iguais à guia → valem os itens; só guia, parcial
+  ou divergente → vale a guia no consolidado e a diferença fica sem procedimento. Cabeçalho e
+  itens nunca são somados. Nenhum percentual do plano é aplicado. Semântica do `valor_pago` da
+  origem declarada no mapping (`financeiro.valor_pago`); comportamento da outra → ERROR.
 - Gate de DQ: linha com ERROR é rejeitada; acima de `max_rejected_ratio` (padrão 0) a carga
   inteira é bloqueada. Reconciliação (carga + financeira) em FAIL → nada é publicado.
 
@@ -83,8 +98,8 @@ evento_assistencial (item) → beneficiário, prestador (executante/estabelecime
 | `codigo` | string | sim |  | operacional | ALL |
 | `nome` | string | sim |  | operacional | ALL |
 | `segmentacao` | string | não |  | operacional |  |
-| `tem_coparticipacao` | bool | não |  | operacional | explicacao_coparticipacao |
-| `percentual_coparticipacao` | decimal | não | fração 0–1 aplicada sobre valor_pago (informativo nesta fase) | operacional | explicacao_coparticipacao |
+| `tem_coparticipacao` | bool | não | INFORMATIVO — não entra em cálculo | operacional |  |
+| `percentual_coparticipacao` | decimal | não | INFORMATIVO/legado — nunca usado para derivar coparticipação | operacional |  |
 
 ### `contrato`
 
@@ -315,7 +330,7 @@ evento_assistencial (item) → beneficiário, prestador (executante/estabelecime
 | `competencia` | month | não | se ausente: mês de data_evento (DECISÃO de onboarding — documentar) | interno | ALL |
 | `competencia_apresentacao` | month | não |  | interno |  |
 | `competencia_pagamento` | month | não |  | interno |  |
-| `numero_guia` | string | não |  | operacional |  |
+| `numero_guia` | string | não | liga o item à `coparticipacao_guia` (código não global: tenant × fonte) | operacional |  |
 | `numero_conta` | string | não |  | operacional |  |
 | `unidade_medida` | string | não |  | operacional |  |
 | `natureza_lancamento` | string | não | normal · estorno · ajuste · cancelamento | operacional |  |
@@ -323,8 +338,23 @@ evento_assistencial (item) → beneficiário, prestador (executante/estabelecime
 | `quantidade` | int | não |  | operacional |  |
 | `valor_apresentado` | decimal | sim |  | operacional | ALL |
 | `valor_glosado` | decimal | não |  | operacional | explicacao_glosa |
-| `valor_pago` | decimal | não | se ausente: valor_apresentado − valor_glosado (contrato) | operacional | ALL |
-| `valor_coparticipacao` | decimal | não | se ausente: 0 — registrado em Data Quality (INFO) | operacional | explicacao_coparticipacao |
+| `valor_pago` | decimal | não | aprovado ANTES da coparticipação; se ausente: valor_apresentado − valor_glosado; origem líquida (`financeiro.valor_pago`) → + coparticipação do item | operacional | ALL |
+| `valor_coparticipacao` | decimal | não | coparticipação JÁ APURADA pela origem para o item (inclusive 0); ausente = não informada no item (vale 0) | operacional | explicacao_coparticipacao |
+| `granularidade_coparticipacao` | string | não | item · guia — vazio: item quando valor_coparticipacao veio, senão não informado; `guia` exige valor 0 no item | interno |  |
+
+### `coparticipacao_guia`
+
+- **Grão:** 1 linha por LANÇAMENTO de coparticipação apurado pela origem no nível da GUIA (sem procedimento)
+- **Chave de negócio (carga):** `(source_record_id)` por tenant × fonte
+- **Política de carga:** COMPETENCIA_SNAPSHOT (a competência reenviada substitui a anterior da mesma fonte)
+
+| Campo | Tipo | Obrig. | Vocabulário / regra | Sensibilidade | Capacidades |
+|---|---|---|---|---|---|
+| `source_record_id` | string | sim | identificador do LANÇAMENTO (ajuste e estorno têm o seu) | operacional | explicacao_coparticipacao |
+| `numero_guia` | string | sim | guia dos itens (evento_assistencial.numero_guia, mesma fonte) — ERROR se nenhum item carregado | operacional | explicacao_coparticipacao |
+| `competencia` | month | sim | competência de referência do fato | interno | explicacao_coparticipacao |
+| `valor_coparticipacao` | decimal | sim | coparticipação apurada pela origem para a guia; negativo só em estorno/ajuste/cancelamento | operacional | explicacao_coparticipacao |
+| `natureza_lancamento` | string | não | normal · estorno · ajuste · cancelamento | operacional |  |
 
 
 ## 5. Divergências pendentes (impedem a homologação)
@@ -345,6 +375,7 @@ evento_assistencial (item) → beneficiário, prestador (executante/estabelecime
 | — | receita por contrato só como layout com rateio | ✅ resolvida (`receita_reconhecida`, sem rateio) |
 | — | vidas por contrato pelo vínculo atual | ✅ resolvida (vínculo vigente) |
 | — | sobreposição de vigência só no lote | ✅ resolvida (também contra o persistido) |
+| — | contrato YAML `coparticipacao` mandava derivar `valor_pago × percentual` do plano; o código nunca derivou | ✅ resolvida (Coparticipação V1: contrato descontinuado; `coparticipacao_guia` + granularidade no item) |
 
 ## 6. Pendências de negócio
 

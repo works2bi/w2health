@@ -44,7 +44,19 @@ qualquer `ERROR`.
 | `receita_nivel_ambiguo` | receita_reconhecida | ERROR | contrato e empresa ao mesmo tempo |
 | `receita_documento_duplicado` | receita_reconhecida | ERROR | mesmo documento consolidado (empresa) E detalhado (contrato) — no lote ou com o persistido |
 | `receita_sem_cadastro` | receita_reconhecida | WARNING | código sem cadastro → preservada como **não atribuída** (não rejeitada) |
-| `valor_negativo` (exceções) | evento, fatura_item, receita_reconhecida | ERROR | Consolidação V1: negativo admitido só em estorno/ajuste/cancelamento (evento), desconto/ajuste/retroativo (item), ajuste (receita) |
+| `granularidade_coparticipacao_incoerente` | evento | ERROR | Coparticipação V1: item declarado `guia` com coparticipação própria (contaria duas vezes) |
+| `semantica_valor_pago_divergente` | evento | ERROR | `valor_pago` se comporta como a OUTRA semântica (`financeiro.valor_pago` do mapping): aprovado = apresentado − glosado ± coparticipação |
+| `valor_pago_semantica_indeterminada` | evento | WARNING | item com coparticipação cujo `valor_pago` não bate com nenhuma semântica |
+| `coparticipacao_guia_inexistente` | coparticipacao_guia | ERROR | guia sem nenhum item carregado pela mesma fonte (no lote ou antes) |
+| `coparticipacao_competencia_divergente` | coparticipacao_guia | WARNING | competência do lançamento ≠ de todos os itens da guia (vale a do lançamento) |
+| `coparticipacao_guia_divergente` | coparticipacao_guia | WARNING | soma dos itens ≠ guia (no lote) — vale a guia; itens não detalham procedimento |
+| `coparticipacao_guia_parcial` | coparticipacao_guia | INFO | itens com e sem coparticipação na mesma guia — vale a guia; a diferença fica sem procedimento |
+| `valor_negativo` (exceções) | evento, fatura_item, receita_reconhecida, coparticipacao_guia | ERROR | Consolidação V1: negativo admitido só em estorno/ajuste/cancelamento (evento e coparticipação da guia), desconto/ajuste/retroativo (item), ajuste (receita) |
+
+Ausência de coparticipação **não é erro**: item sem valor = não informado (vale 0); guia sem
+lançamento = sem coparticipação de guia. A situação autoritativa de cada guia (item,
+reconciliada, parcial, só guia, divergente) é calculada na Gold sobre tudo o que está
+carregado e reconciliada em `coparticipacao_sem_dupla_contagem` (RECONCILIACAO_FINANCEIRA_V1.md).
 
 ## Onde os resultados ficam
 

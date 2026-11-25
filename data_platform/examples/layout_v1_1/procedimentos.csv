@@ -1,0 +1,4 @@
+cod_procedimento;descricao;cod_especialidade;grupo;perfil
+P-10101;Consulta em consultório;CLI;Consultas;recorrente
+P-40301;Hemograma completo;CLI;Exames laboratoriais;recorrente
+P-40302;Glicemia;CLI;Exames laboratoriais;recorrente

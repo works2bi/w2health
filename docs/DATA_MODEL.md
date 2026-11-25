@@ -98,11 +98,16 @@ Semântica financeira (v1.1 — ver [V1.1.md](V1.1.md) § Etapa B):
 ```
 valor_apresentado    = despesa BRUTA apresentada pelo prestador
 valor_glosado        = parcela glosada (não paga ao prestador)
-valor_pago           = valor_apresentado − valor_glosado          (existente, inalterado)
-valor_coparticipacao = parcela de valor_pago cobrada do beneficiário
+valor_pago           = valor_apresentado − valor_glosado          (APROVADO, antes da coparticipação)
+valor_coparticipacao = coparticipação JÁ APURADA pela origem para o item
+                       (granularidade_coparticipacao: item | guia | nula = não informada)
 despesa líquida (calculada, não persistida por evento)
-    = valor_apresentado − valor_glosado − valor_coparticipacao
+    = valor_apresentado − valor_glosado − coparticipação pela precedência guia × item
 ```
+Coparticipação V1: a coparticipação apurada só no nível da GUIA fica em
+`coparticipacoes_guia` (sem procedimento) e entra na Gold pela base única `ev`
+(`app/analytics/coparticipacao.py`); `agg_sinistralidade_competencia` ganha
+`coparticipacao_sem_item` e `guias_coparticipacao_divergentes`. Ver [COPARTICIPACAO_V1.md](COPARTICIPACAO_V1.md).
 **Despesa assistencial bruta = Σ valor_apresentado. Despesa líquida (KPI oficial do
 MVP) = Σ (valor_apresentado − valor_glosado − valor_coparticipacao).**
 

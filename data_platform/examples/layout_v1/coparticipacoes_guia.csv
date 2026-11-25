@@ -1,0 +1,6 @@
+id_lancamento;nr_guia;competencia;vl_coparticipacao;natureza
+COP-0001;G-0001;2026-03;35,00;normal
+COP-0002;G-0002;2026-03;35,00;
+COP-0003;G-0003;2026-03;35,00;normal
+COP-0004;G-0002;2026-04;-35,00;estorno
+COP-0005;G-0002;2026-04;12,00;ajuste

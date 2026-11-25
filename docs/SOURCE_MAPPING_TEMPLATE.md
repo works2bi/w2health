@@ -72,8 +72,10 @@ constants:
    (`hash(...)` / máscara). CPF/CNS **nunca** viram `target_field` de Silver.
 5. **Lookups** (`codigo` de origem → `id` canônico) são resolvidos contra a Silver de
    catálogos já carregada — carregar catálogos ANTES dos fatos.
-6. Campos que a origem não tem e o canônico permite derivar (ex.: `valor_coparticipacao`,
-   `despesa_liquida`, `status`) → `source_field: null` + `transformation` com a regra.
+6. Campos que a origem não tem e o canônico permite derivar (ex.: `despesa_liquida`,
+   `status`) → `source_field: null` + `transformation` com a regra. **Coparticipação não é
+   derivável**: vem apurada pela origem (item e/ou guia) ou fica não informada —
+   docs/COPARTICIPACAO_V1.md.
 
 ## Exemplo completo
 

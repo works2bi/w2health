@@ -16,6 +16,7 @@ from datetime import date
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.analytics import coparticipacao as cop
 from app.db.tenant_scope import tenant_of as _t
 from app.repositories.investigacao_repo import SQL_EXPOSICAO
 
@@ -60,6 +61,132 @@ def _q(session: Session, sql: str, **params) -> list[dict]:
     return [
         dict(r) for r in session.execute(text(sql), {"t": _t(session), **params}).mappings().all()
     ]
+
+
+def _coparticipacao(session: Session, filtro: str, mp: dict) -> list[Verificacao]:
+    """Coparticipação V1 — recalcula a coparticipação CONSOLIDADA guia a guia, em Python
+    (`coparticipacao.classificar`), e compara com a Gold: cabeçalho e itens nunca somados.
+    Também reporta guias divergentes (WARNING) e apurado × faturado (INFO)."""
+    out: list[Verificacao] = []
+    esperado: dict = {}
+    for r in _q(
+        session,
+        f"""
+        SELECT e.competencia, SUM(e.valor_coparticipacao) AS v
+        FROM eventos_assistenciais e
+        WHERE e.tenant_id = :t {filtro.replace("competencia", "e.competencia")}
+          AND NOT EXISTS (SELECT 1 FROM coparticipacoes_guia h
+                          WHERE h.tenant_id = e.tenant_id AND h.numero_guia = e.numero_guia
+                            AND COALESCE(h.source_connection_id, -1) = COALESCE(e.source_connection_id, -1))
+        GROUP BY e.competencia""",
+        **mp,
+    ):
+        esperado[r["competencia"]] = float(r["v"] or 0)
+    guias: dict[tuple, dict] = {}
+    for r in _q(
+        session,
+        """
+        SELECT COALESCE(h.source_connection_id, -1) AS fonte, h.numero_guia, h.competencia,
+               SUM(h.valor_coparticipacao) AS v
+        FROM coparticipacoes_guia h WHERE h.tenant_id = :t GROUP BY 1, 2, 3""",
+    ):
+        g = guias.setdefault((r["fonte"], r["numero_guia"]), {"cab": {}, "itens": {}, "n": 0, "inf": 0})
+        g["cab"][r["competencia"]] = float(r["v"])
+    for r in _q(
+        session,
+        f"""
+        SELECT COALESCE(e.source_connection_id, -1) AS fonte, e.numero_guia, e.competencia,
+               COUNT(*) AS n, COUNT(*) FILTER (WHERE {cop._INF}) AS inf,
+               COALESCE(SUM(e.valor_coparticipacao) FILTER (WHERE {cop._INF}), 0) AS s
+        FROM eventos_assistenciais e
+        WHERE e.tenant_id = :t AND e.numero_guia IN (SELECT numero_guia FROM coparticipacoes_guia
+                                                     WHERE tenant_id = :t)
+        GROUP BY 1, 2, 3""",
+    ):
+        g = guias.get((r["fonte"], r["numero_guia"]))
+        if g is None:
+            continue
+        g["n"] += int(r["n"])
+        g["inf"] += int(r["inf"])
+        g["itens"][r["competencia"]] = float(r["s"])
+    meses = set(mp.get("meses") or [])
+    divergentes: dict = {}
+    for g in guias.values():
+        sit = cop.classificar(g["n"], g["inf"], sum(g["itens"].values()), sum(g["cab"].values()))
+        fonte = g["itens"] if sit == cop.RECONCILIADA else g["cab"]
+        for comp, v in fonte.items():
+            esperado[comp] = esperado.get(comp, 0.0) + v
+        if sit == cop.DIVERGENTE:
+            for comp, v in g["cab"].items():
+                d = divergentes.setdefault(comp, [0, 0.0, 0.0])
+                d[0] += 1
+                d[1] += v
+            primeira = min(g["cab"])
+            divergentes[primeira][2] += sum(g["itens"].values())
+    if meses:
+        esperado = {k: v for k, v in esperado.items() if k in meses}
+        divergentes = {k: v for k, v in divergentes.items() if k in meses}
+    gold = {
+        r["competencia"]: float(r["coparticipacao"] or 0)
+        for r in _q(
+            session,
+            f"""SELECT competencia, coparticipacao FROM agg_sinistralidade_competencia
+                WHERE tenant_id = :t {filtro}""",
+            **mp,
+        )
+    }
+    if guias:
+        for comp in sorted(set(esperado) | {c for c, v in gold.items() if v}):
+            e, o = esperado.get(comp, 0.0), gold.get(comp, 0.0)
+            out.append(
+                Verificacao(
+                    "coparticipacao_sem_dupla_contagem",
+                    f"{comp:%Y-%m}",
+                    e,
+                    o,
+                    PASS if _bate(e, o) else FAIL,
+                    "coparticipação consolidada = itens (guia sem cabeçalho ou reconciliada) + "
+                    "guia (só guia, parcial, divergente) — nunca os dois",
+                )
+            )
+        for comp, (n, cab, itens) in sorted(divergentes.items()):
+            out.append(
+                Verificacao(
+                    "coparticipacao_guia_vs_itens",
+                    f"{comp:%Y-%m}",
+                    cab,
+                    itens,
+                    WARNING,
+                    f"{n} guia(s) com soma dos itens ≠ guia — vale a guia no consolidado; os "
+                    "itens dessas guias não detalham procedimento",
+                )
+            )
+    fat = {
+        r["competencia"]: float(r["v"] or 0)
+        for r in _q(
+            session,
+            f"""
+            SELECT f.competencia_faturamento AS competencia, SUM(i.valor) AS v
+            FROM fatura_itens i JOIN faturas f ON f.id = i.id_fatura
+            WHERE i.tenant_id = :t AND i.natureza = 'coparticipacao'
+                  {filtro.replace("competencia", "f.competencia_faturamento")}
+            GROUP BY f.competencia_faturamento""",
+            **mp,
+        )
+    }
+    for comp in sorted(fat):
+        out.append(
+            Verificacao(
+                "coparticipacao_apurada_vs_faturada",
+                f"{comp:%Y-%m}",
+                gold.get(comp, 0.0),
+                fat[comp],
+                INFO,
+                "informativo — coparticipação APURADA (eventos/guias) × FATURADA ao beneficiário; "
+                "apurado não é faturado nem recebido (competências e regras diferentes)",
+            )
+        )
+    return out
 
 
 def verificar(session: Session, competencias: list[date] | None = None) -> list[Verificacao]:
@@ -307,24 +434,29 @@ def verificar(session: Session, competencias: list[date] | None = None) -> list[
         )
 
     # ---- despesa: evento × Gold; contratos + não atribuída = total; beneficiário = total
+    # (Coparticipação V1: pela base única `ev` — itens + coparticipação da guia sem item)
     for row in _q(
         session,
         f"""
-        WITH ev AS (SELECT competencia,
+        WITH {cop.cte_eventos("t")},
+             dsp AS (SELECT competencia,
                            SUM(valor_apresentado - valor_glosado - valor_coparticipacao) AS total,
                            SUM(valor_apresentado - valor_glosado - valor_coparticipacao)
-                               FILTER (WHERE id_contrato IS NULL) AS nao_atrib
-                    FROM eventos_assistenciais WHERE tenant_id = :t {filtro} GROUP BY competencia),
+                               FILTER (WHERE id_contrato IS NULL) AS nao_atrib,
+                           SUM(valor_apresentado - valor_glosado - valor_coparticipacao)
+                               FILTER (WHERE id_beneficiario IS NOT NULL) AS com_benef
+                    FROM ev WHERE TRUE {filtro} GROUP BY competencia),
              g AS (SELECT competencia, despesa_liquida FROM agg_sinistralidade_competencia
                    WHERE tenant_id = :t {filtro}),
              c AS (SELECT competencia, SUM(despesa_liquida) AS v FROM agg_contrato_competencia
                    WHERE tenant_id = :t {filtro} GROUP BY competencia),
              b AS (SELECT competencia, SUM(despesa_liquida) AS v FROM agg_beneficiario_competencia
                    WHERE tenant_id = :t {filtro} GROUP BY competencia)
-        SELECT ev.competencia, ev.total, COALESCE(ev.nao_atrib, 0) AS nao_atrib,
+        SELECT dsp.competencia, dsp.total, COALESCE(dsp.nao_atrib, 0) AS nao_atrib,
+               COALESCE(dsp.com_benef, 0) AS com_benef,
                COALESCE(g.despesa_liquida, 0) AS gold, COALESCE(c.v, 0) AS contratos,
                COALESCE(b.v, 0) AS benef
-        FROM ev LEFT JOIN g USING (competencia) LEFT JOIN c USING (competencia)
+        FROM dsp LEFT JOIN g USING (competencia) LEFT JOIN c USING (competencia)
         LEFT JOIN b USING (competencia)""",
         **mp,
     ):
@@ -356,16 +488,25 @@ def verificar(session: Session, competencias: list[date] | None = None) -> list[
                 ),
             )
         )
+        com_benef = float(row["com_benef"])
         out.append(
             Verificacao(
                 "despesa_beneficiarios_vs_total",
                 esc,
-                tot,
+                com_benef,
                 float(row["benef"]),
-                PASS if _bate(tot, float(row["benef"])) else FAIL,
-                "Σ despesa por beneficiário = total",
+                PASS if _bate(com_benef, float(row["benef"])) else FAIL,
+                "Σ despesa por beneficiário = total"
+                + (
+                    f" (coparticipação de guia com mais de um beneficiário fica fora: "
+                    f"{_brl(tot - com_benef)})"
+                    if not _bate(tot, com_benef)
+                    else ""
+                ),
             )
         )
+
+    out += _coparticipacao(session, filtro, mp)
 
     # ---- vidas históricas: Σ vidas por contrato (Gold) = exposição pelo vínculo vigente
     meses_v = competencias if competencias else sorted(gold)

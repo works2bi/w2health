@@ -8,6 +8,7 @@ Formato (detalhe em docs/MAPPING_FRAMEWORK.md):
                     decimal_separator: ",", date_formats: ["%d/%m/%Y"]}
     quality: {max_rejected_ratio: 0.0}
     reconciliation: {financial_tolerance_abs: 0.0, count_tolerance_abs: 0}
+    financeiro: {valor_pago: antes_coparticipacao}   # ou liquido_coparticipacao
     entities:
       - source_entity: eventos            # arquivo eventos.csv
         target_entity: evento_assistencial
@@ -43,13 +44,18 @@ import yaml
 from app.data_platform.canonical import ENTITIES, TIPOS
 
 LOAD_STRATEGIES = ("UPSERT", "COMPETENCIA_SNAPSHOT")
+#: Coparticipação V1 — o que o `valor_pago` da ORIGEM representa (decisão de onboarding).
+#: O canônico guarda sempre o aprovado ANTES da coparticipação; com `liquido_coparticipacao`
+#: a Silver soma de volta a coparticipação do item (nunca desconta duas vezes).
+SEMANTICAS_VALOR_PAGO = ("antes_coparticipacao", "liquido_coparticipacao")
+_FINANCEIRO_KEYS = {"valor_pago"}
 NORMALIZERS = ("strip", "upper", "lower", "collapse_spaces", "digits_only")
 _FIELD_KEYS = {"source", "type", "required", "default", "normalize", "map", "map_default",
                "date_format"}
 _ENTITY_KEYS = {"source_entity", "target_entity", "required", "load_strategy", "fields",
                 "description"}
 _TOP_KEYS = {"mapping_id", "version", "description", "source_format", "quality",
-             "reconciliation", "entities"}
+             "reconciliation", "financeiro", "entities"}
 _SOURCE_ENTITY = re.compile(r"^[a-z][a-z0-9_]{1,60}$")
 
 
@@ -96,6 +102,7 @@ class Mapping:
     count_tolerance_abs: int
     entities: tuple[EntityMapping, ...]
     description: str = ""
+    semantica_valor_pago: str = "antes_coparticipacao"
 
     def by_source(self, source_entity: str) -> EntityMapping | None:
         return next((e for e in self.entities if e.source_entity == source_entity), None)
@@ -126,6 +133,12 @@ def parse_mapping(doc: dict) -> Mapping:
     ratio = float(q.get("max_rejected_ratio", 0.0))
     if not 0.0 <= ratio <= 1.0:
         raise MappingError("quality.max_rejected_ratio deve estar entre 0 e 1")
+    fin = doc.get("financeiro") or {}
+    if not isinstance(fin, dict) or set(fin) - _FINANCEIRO_KEYS:
+        raise MappingError(f"financeiro aceita apenas {sorted(_FINANCEIRO_KEYS)}")
+    semantica = fin.get("valor_pago", SEMANTICAS_VALOR_PAGO[0])
+    if semantica not in SEMANTICAS_VALOR_PAGO:
+        raise MappingError(f"financeiro.valor_pago deve ser um de {list(SEMANTICAS_VALOR_PAGO)}")
     ents = doc.get("entities")
     if not isinstance(ents, list) or not ents:
         raise MappingError("entities deve ser uma lista não vazia")
@@ -145,6 +158,7 @@ def parse_mapping(doc: dict) -> Mapping:
         financial_tolerance_abs=Decimal(str(r.get("financial_tolerance_abs", "0"))),
         count_tolerance_abs=int(r.get("count_tolerance_abs", 0)),
         entities=entidades,
+        semantica_valor_pago=semantica,
     )
 
 
@@ -164,7 +178,8 @@ def _parse_entity(e: dict) -> EntityMapping:
     if strategy not in LOAD_STRATEGIES:
         raise MappingError(f"load_strategy inválida: {strategy}")
     if strategy == "COMPETENCIA_SNAPSHOT" and te not in ("evento_assistencial", "receita",
-                                                          "receita_reconhecida"):
+                                                          "receita_reconhecida",
+                                                          "coparticipacao_guia"):
         raise MappingError("COMPETENCIA_SNAPSHOT só se aplica a fatos por competência")
     raw_fields = e.get("fields")
     if not isinstance(raw_fields, dict) or not raw_fields:

@@ -48,6 +48,8 @@ PIPELINE_WRITABLE = frozenset({
     # Consolidação do canônico V1 — cadastro de empresa e fatos financeiros da receita
     "empresas", "empresas_contratos", "faturas", "fatura_itens", "recebimentos",
     "receitas_reconhecidas",
+    # Coparticipação V1 — coparticipação apurada no nível da guia
+    "coparticipacoes_guia",
     "agg_sinistralidade_competencia", "agg_competencia_dimensao", "agg_prestador_competencia",
     "agg_beneficiario_competencia", "agg_contrato_competencia",
     "ingestion_runs", "raw_objects", "pipeline_runs", "data_quality_results",
