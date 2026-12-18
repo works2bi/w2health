@@ -27,10 +27,18 @@ def validate_code(code: str) -> str:
 
 
 def create(session: Session, *, code: str, name: str, legal_name: str | None,
-           plan_code: str | None, is_synthetic: bool = False) -> Tenant:
+           plan_code: str | None, is_synthetic: bool = False,
+           registro_ans: str | None = None, cnpj: str | None = None) -> Tenant:
     code = validate_code(code)
     if session.get(Tenant, code) is not None:
         raise TenantError("já existe um tenant com este código")
+    if registro_ans is not None:
+        registro_ans = registro_ans.strip()
+        if not re.fullmatch(r"[0-9]{6}", registro_ans):
+            raise TenantError("registro ANS inválido: 6 dígitos")
+        dono = session.execute(select(Tenant).where(Tenant.registro_ans == registro_ans)).scalar_one_or_none()
+        if dono is not None:
+            raise TenantError(f"a operadora ANS {registro_ans} já é o tenant {dono.id}")
     name = (name or "").strip()
     if not 2 <= len(name) <= 120:
         raise TenantError("nome deve ter entre 2 e 120 caracteres")
@@ -40,7 +48,8 @@ def create(session: Session, *, code: str, name: str, legal_name: str | None,
         if plano is None:
             raise TenantError("plano inexistente")
     t = Tenant(id=code, name=name, legal_name=(legal_name or None) and legal_name.strip()[:200],
-               status="ACTIVE", plan_id=plano.id if plano else None, is_synthetic=is_synthetic)
+               status="ACTIVE", plan_id=plano.id if plano else None, is_synthetic=is_synthetic,
+               registro_ans=registro_ans, cnpj=(cnpj or None) and re.sub(r"\D", "", cnpj)[:14])
     session.add(t)
     session.flush()
     return t
@@ -76,6 +85,7 @@ def summary(session: Session, t: Tenant) -> dict:
     ).scalar_one()
     return {
         "id": t.id, "code": t.id, "uuid": str(t.uuid), "name": t.name, "legal_name": t.legal_name,
+        "registro_ans": t.registro_ans, "cnpj": t.cnpj,
         "status": t.status, "is_synthetic": t.is_synthetic,
         "plan": {"code": plano.code, "name": plano.name} if plano else None,
         "active_users": n_users,

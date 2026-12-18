@@ -49,6 +49,8 @@ services:
       PIPELINE_DB_PASSWORD: "${PIPELINE_DB_PASSWORD:-w2health_pipeline_dev}"
       RAW_STORAGE_BACKEND: "local"
       RAW_STORAGE_ROOT: "/var/lib/w2health/raw"
+      # Landing dos extratores (tela Plataforma > Cargas): pasta local em DEV, somente leitura.
+      LANDING_DIR: "/var/lib/w2health/landing"
       DATA_PLATFORM_DIR: "/data_platform"
       RATE_LIMIT_BACKEND: "${RATE_LIMIT_BACKEND:-database}"
       LOG_FORMAT: "${LOG_FORMAT:-json}"
@@ -68,6 +70,7 @@ services:
     volumes:
       # RAW storage local (DEV). Em produção: object storage (S3/ADLS/GCS/MinIO) via adapter.
       - rawdata:/var/lib/w2health/raw
+      - ./var/landing:/var/lib/w2health/landing:ro
     depends_on:
       postgres:
         condition: service_healthy

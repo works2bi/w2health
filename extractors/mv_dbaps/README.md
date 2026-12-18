@@ -30,23 +30,36 @@ instant_client: C:\oracle\instantclient_23_0
 
 `s3.env`: ver [s3.env.example](s3.env.example).
 
+## Operadora = tenant
+
+O extrator lê a operadora da base em `DBAMV.MULTI_EMPRESAS` × `DBAMV.MULTI_EMPRESAS_MV_SAUDE`
+(só colunas de identificação: a tabela MV Saúde guarda senhas e tokens, que nunca são lidos).
+O **registro ANS** (`NR_ANS`) é único e identifica a operadora: o tenant padrão é
+`ans-<registro>` e a plataforma nunca cria dois tenants para o mesmo registro. Base com mais de
+uma operadora: informe `--empresa <CD_MULTI_EMPRESA>`; os fatos são filtrados por ela.
+
+Na plataforma, **Plataforma Works2Data → Cargas** lista os pacotes da landing (em DEV,
+`var/landing` montada no backend) e converte a carga nova em tenant: cria o tenant, a fonte
+`mv_dbaps` e enfileira cadastros + uma competência por vez.
+
 ## Rodar
 
 ```
 # carga histórica (uma vez por cliente)
-python extract.py --tenant <slug> --de 2024-01 --ate 2026-11 --env mv.env --saida D:/extracoes
+python extract.py --de 2024-01 --ate 2026-11 --env mv.env --saida ../../var/landing
 
 # rotina: só os 3 últimos meses (reauditoria e faturas abertas mudam o passado recente) + S3
-python extract.py --tenant <slug> --meses 3 --env mv.env --s3 --s3-env s3.env
+python extract.py --meses 3 --env mv.env --s3 --s3-env s3.env
 
 # sem os cadastros (já carregados), com menos carga na base
-python extract.py --tenant <slug> --meses 1 --sem-cadastros --conexoes 2
+python extract.py --meses 1 --sem-cadastros --conexoes 2
 ```
 
 Saída em `<saida>/<tenant>/mv_dbaps/<execução>/`:
 
 ```
-manifest.json                 contagens, sha256 e big numbers por competência
+operadora.json                a operadora da base (nome, razão social, CNPJ, registro ANS)
+manifest.json                 contagens, sha256 e big numbers por competência (gravado por último)
 bignumbers.csv                a tabela que vai para o cliente conferir
 cadastros/                    especialidades, planos, contratos, plano_contratos,
                               prestadores, procedimentos, beneficiarios

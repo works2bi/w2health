@@ -118,6 +118,9 @@ class Settings(BaseSettings):
     # object storage (S3/ADLS/MinIO) entram sem mudar o pipeline.
     raw_storage_backend: str = Field(default="local")
     raw_storage_root: str = Field(default="./var/raw")
+    # Landing dos extratores (pacotes por operadora, ver app/data_platform/landing.py). Vazio =
+    # tela de cargas sem pacotes. DEV: pasta local montada somente leitura; S3 via adapter.
+    landing_dir: str | None = Field(default=None)
     # Diretório da Data Platform (contratos, mappings, regras de qualidade, exemplos).
     data_platform_dir: str | None = Field(default=None)
     # Limite de corpo das requisições (KB), checado pelo Content-Length ANTES de ler o corpo.

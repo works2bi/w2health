@@ -2,8 +2,12 @@
 
 Uso (na máquina com acesso à base do cliente):
 
-    python extract.py --tenant <slug> --de 2024-01 --ate 2026-11 --saida D:/extracoes   # carga histórica
-    python extract.py --tenant <slug> --meses 3 --s3                                      # rotina (incremental)
+    python extract.py --de 2024-01 --ate 2026-11 --saida D:/extracoes   # carga histórica
+    python extract.py --meses 3 --s3                                     # rotina (incremental)
+
+O tenant é a operadora da base (DBAMV.MULTI_EMPRESAS x MULTI_EMPRESAS_MV_SAUDE): código
+padrão `ans-<registro ANS>`; o pacote leva `operadora.json` para a plataforma identificar a
+carga e convertê-la em tenant.
 
 Como funciona (pensado para não pesar na base do cliente):
 1. lista as FATURAS do período (tabela pequena);
@@ -33,7 +37,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 import oracledb
@@ -41,10 +45,16 @@ import oracledb
 import config as cfg
 import queries as q
 
-VERSAO = "mv_dbaps-1.1"
+VERSAO = "mv_dbaps-1.2"
 ARRAYSIZE = 20_000
 D0 = Decimal("0")
 CENTAVO = Decimal("0.01")
+
+
+def cent(v):
+    """Valor em centavos por LINHA (o MV guarda até 3 casas; o banco guarda 2): o big number
+    é a soma das linhas já arredondadas, igual à soma que o banco fará."""
+    return v.quantize(CENTAVO, rounding=ROUND_HALF_UP) if isinstance(v, Decimal) else v
 
 
 # --------------------------------------------------------------------------- conexão
@@ -244,7 +254,7 @@ EVENTO_COLS = ["id_item", "matricula", "cod_prestador", "cod_estabelecimento", "
                "competencia_pagamento", "tipo_atendimento", "tipo_atendimento_origem", "carater",
                "qtd", "vl_apresentado", "vl_glosa", "vl_pago", "vl_coparticipacao",
                "granularidade_copart", "nr_guia", "nr_conta", "status", "situacao_auditoria",
-               "repassado", "cod_motivo_glosa", "tipo_beneficiario", "origem"]
+               "repassado", "cod_motivo_glosa", "tipo_beneficiario", "origem", "natureza_lancamento"]
 RECEITA_COLS = ["id_lancamento", "competencia", "cod_contrato", "cod_plano", "natureza",
                 "qtd_vidas", "vl_reconhecido"]
 FATURA_COLS = ["numero_documento", "unidade_cobranca", "contrato_codigo", "competencia_faturamento",
@@ -289,8 +299,8 @@ class Roteador:
 class Extracao:
     """Estado compartilhado: conexões por worker, arquivos de saída e big numbers."""
 
-    def __init__(self, conn: Conexao, pasta: Path, pseud: Pseudonimo):
-        self.conn, self.pasta, self.pseud = conn, pasta, pseud
+    def __init__(self, conn: Conexao, pasta: Path, pseud: Pseudonimo, empresa: int):
+        self.conn, self.pasta, self.pseud, self.empresa = conn, pasta, pseud, empresa
         self.local = threading.local()
         self.conexoes: list = []
         self.trava = threading.Lock()
@@ -300,6 +310,8 @@ class Extracao:
         self.fat = Roteador(pasta, "faturas.csv", FATURA_COLS)
         self.contas: dict[tuple[str, str], Totais] = {}   # (competência, AMB|HOS)
         self.receita: dict[str, Decimal] = {}
+        self.pares_receita: set[tuple] = set()  # (contrato, plano) vistos na receita
+        self.procs_eventos: set[str] = set()    # procedimentos usados na despesa
         self.faturamento: dict[str, Decimal] = {}
         self.linhas = 0
         self.t0 = time.time()
@@ -331,22 +343,26 @@ class Extracao:
         sql = q.EVENTOS_AMB if origem == "AMB" else q.EVENTOS_HOS
         comp, comp_pag, fechada = fatura["competencia"], fatura["competencia_pagamento"], fatura["fatura_fechada"]
         tot = Totais()
-        calc, fora = [], []
+        calc, fora, procs = [], [], set()
         gen = linhas(self.con(), sql, fatura=fatura["cd_fatura"])
         ix = {c: i for i, c in enumerate(next(gen))}
         cancel_col = ix.get("cancelado")
         n = 0
         for lote in gen:
             for r in lote:
-                ap = r[ix["vl_apresentado"]] or D0
-                pg = r[ix["vl_pago"]] or D0
-                cp = r[ix["vl_coparticipacao"]]
+                ap = cent(r[ix["vl_apresentado"]] or D0)
+                pg = cent(r[ix["vl_pago"]] or D0)
+                cp = cent(r[ix["vl_coparticipacao"]])
                 gl = ap - pg if ap > pg else D0
                 cancelado = r[cancel_col] if cancel_col is not None else "N"
                 status = cfg.status_item(cancelado, r[ix["situacao_auditoria"]], fechada)
                 tipo_origem = r[ix["tipo_atendimento_origem"]]
                 tipo = cfg.TIPO_ATENDIMENTO.get(tipo_origem)
                 qtd = r[ix["qtd"]]
+                # linha negativa do MV (estorno/acerto de conta): entra como AJUSTE, que o
+                # canônico admite negativo; soma igual ao relatório do MV
+                natureza = "ajuste" if ap < 0 or pg < 0 or (qtd is not None and qtd < 0) else "normal"
+                procs.add(r[ix["cod_procedimento"]])
                 linha = [r[ix["id_item"]], self.pseud(r[ix["matricula"]]), r[ix["cod_prestador"]],
                          r[ix["cod_estabelecimento"]], r[ix["cod_solicitante"]], r[ix["cod_procedimento"]],
                          r[ix["cod_especialidade"]], r[ix["dt_atendimento"]], comp, comp_pag,
@@ -354,7 +370,7 @@ class Extracao:
                          int(qtd.to_integral_value()) if qtd is not None else None, ap, gl, pg, cp,
                          "item" if cp is not None else "", r[ix["nr_guia"]], r[ix["nr_conta"]], status,
                          r[ix["situacao_auditoria"]], r[ix["repassado"]], r[ix["cod_motivo_glosa"]],
-                         r[ix["tipo_beneficiario"]], origem]
+                         r[ix["tipo_beneficiario"]], origem, natureza]
                 if cancelado != "S":  # universo do big number de contas médicas
                     tot.apresentado += ap
                     tot.pago += pg
@@ -368,17 +384,20 @@ class Extracao:
             calc, fora = [], []
         with self.trava:
             self.contas.setdefault((comp, origem), Totais()).somar(tot)
+            self.procs_eventos |= procs
         self._contar(n)
 
     # ---- receita e faturamento: uma competência
     def receita_comp(self, comp: str) -> None:
         sql = q.RECEITA.format(lctos=",".join(str(c) for c in cfg.LCTOS_CONTRAPRESTACAO))
-        gen = linhas(self.con(), sql, ano=comp[:4], mes=comp[5:])
+        gen = linhas(self.con(), sql, ano=comp[:4], mes=comp[5:], empresa=self.empresa)
         next(gen)
         total, n = D0, 0
         for lote in gen:
-            rows = [[f"REC:{comp}:{c}:{p}", comp, c, p, "contraprestacao", vidas, val]
+            rows = [[f"REC:{comp}:{c}:{p}", comp, c, p, "contraprestacao", vidas, cent(val)]
                     for c, p, vidas, val in lote]
+            with self.trava:
+                self.pares_receita.update((c, p) for c, p, _v, _x in lote if c is not None and p is not None)
             total += sum((r[6] or D0) for r in rows)
             self.rec.escrever(comp, rows)
             n += len(rows)
@@ -387,11 +406,11 @@ class Extracao:
         self._contar(n)
 
     def faturamento_comp(self, comp: str) -> None:
-        gen = linhas(self.con(), q.FATURAS_EMITIDAS, ano=comp[:4], mes=comp[5:])
+        gen = linhas(self.con(), q.FATURAS_EMITIDAS, ano=comp[:4], mes=comp[5:], empresa=self.empresa)
         next(gen)
         total, n = D0, 0
         for lote in gen:
-            rows = [[doc, "contrato", ctr, comp, emi, venc, v, st] for doc, ctr, emi, venc, v, st in lote]
+            rows = [[doc, "contrato", ctr, comp, emi, venc, cent(v), st] for doc, ctr, emi, venc, v, st in lote]
             total += sum((r[6] or D0) for r in rows if r[7] == "emitida")
             self.fat.escrever(comp, rows)
             n += len(rows)
@@ -400,10 +419,62 @@ class Extracao:
         self._contar(n)
 
 
-def listar_faturas(conn: Conexao, comps: list[str]) -> list[dict]:
+def identificar_operadora(conn: Conexao, empresa: int | None) -> dict:
+    """A empresa MV Saúde da base = o tenant. Com mais de uma, exige --empresa."""
     con = conn.abrir()
     cur = con.cursor()
-    cur.execute(q.FATURAS, ano_de=comps[0][:4], ano_ate=comps[-1][:4])
+    cur.execute(q.OPERADORAS)
+    cols = [d[0].lower() for d in cur.description]
+    ops = [{c: (int(v) if isinstance(v, Decimal) else v) for c, v in zip(cols, r)} for r in cur]
+    con.close()
+    if empresa is not None:
+        ops = [o for o in ops if o["cd_multi_empresa"] == empresa]
+    if len(ops) != 1:
+        lista = "; ".join(f"{o['cd_multi_empresa']} = {o['nome']}" for o in ops) or "nenhuma"
+        raise SystemExit(f"informe --empresa (operadoras MV Saúde nesta base: {lista})")
+    return ops[0]
+
+
+def completar_plano_contratos(pasta: Path, pares: set[tuple], cad_res: list[dict]) -> None:
+    """plano_contratos vem dos vínculos ATUAIS (USUARIO); a receita histórica tem pares
+    contrato x plano que já não existem lá. Sem eles a receita seria rejeitada."""
+    arq = pasta / "plano_contratos.csv"
+    with open(arq, encoding="utf-8") as fh:
+        existentes = {tuple(l.rstrip("\n").split(";")) for l in list(fh)[1:]}
+    novos = sorted({(fmt(c), fmt(p)) for c, p in pares} - existentes)
+    if novos:
+        with open(arq, "a", encoding="utf-8", newline="") as fh:
+            fh.writelines(f"{c};{p}\n" for c, p in novos)
+    for r in cad_res:
+        if r["arquivo"] == arq.name:
+            r.update(linhas=r["linhas"] + len(novos), bytes=arq.stat().st_size, sha256=sha256(arq))
+    print(f"[cadastros] plano_contratos: +{len(novos)} pares vistos só na receita", flush=True)
+
+
+def completar_procedimentos(pasta: Path, usados: set, cad_res: list[dict]) -> None:
+    """A despesa usa códigos que não estão no catálogo (ex.: -1, o "sem procedimento" do MV).
+    Entram no catálogo como NAO CADASTRADO NA ORIGEM: o valor conta, nada é inventado."""
+    arq = pasta / "procedimentos.csv"
+    with open(arq, encoding="utf-8") as fh:
+        cab = fh.readline().rstrip("\n").split(";")
+        existentes = {l.split(";", 1)[0] for l in fh}
+    novos = sorted({fmt(c) for c in usados if c is not None} - existentes - {""})
+    if novos:
+        with open(arq, "a", encoding="utf-8", newline="") as fh:
+            for c in novos:
+                v = dict.fromkeys(cab, "")
+                v.update(cod_procedimento=c, descricao="NAO CADASTRADO NA ORIGEM", cod_especialidade="0")
+                fh.write(";".join(v[k] for k in cab) + "\n")
+    for r in cad_res:
+        if r["arquivo"] == arq.name:
+            r.update(linhas=r["linhas"] + len(novos), bytes=arq.stat().st_size, sha256=sha256(arq))
+    print(f"[cadastros] procedimentos: +{len(novos)} códigos usados na despesa sem cadastro", flush=True)
+
+
+def listar_faturas(conn: Conexao, comps: list[str], empresa: int) -> list[dict]:
+    con = conn.abrir()
+    cur = con.cursor()
+    cur.execute(q.FATURAS, ano_de=comps[0][:4], ano_ate=comps[-1][:4], empresa=empresa)
     cols = [d[0].lower() for d in cur.description]
     alvo = set(comps)
     out = [d for d in (dict(zip(cols, r)) for r in cur) if d["competencia"] in alvo]
@@ -479,7 +550,8 @@ def ultimos_meses(n: int) -> tuple[str, str]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--tenant", required=True, help="slug do tenant no W2Health")
+    ap.add_argument("--tenant", help="código do tenant (padrão: ans-<registro ANS da operadora>)")
+    ap.add_argument("--empresa", type=int, help="CD_MULTI_EMPRESA (obrigatório se a base tiver mais de uma operadora)")
     ap.add_argument("--de", help="AAAA-MM (competência da fatura)")
     ap.add_argument("--ate", help="AAAA-MM")
     ap.add_argument("--meses", type=int, help="alternativa a --de/--ate: os N últimos meses")
@@ -497,16 +569,19 @@ def main(argv=None) -> int:
         ap.error("informe --de e --ate, ou --meses")
 
     conn = Conexao(ler_env(Path(a.env)))
+    operadora = identificar_operadora(conn, a.empresa)
+    a.tenant = a.tenant or f"ans-{operadora['registro_ans']}"
+    print(f"[operadora] {operadora['nome']} (ANS {operadora['registro_ans']}) -> tenant {a.tenant}", flush=True)
     execucao = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     pasta = Path(a.saida) / a.tenant / "mv_dbaps" / execucao
     pasta.mkdir(parents=True, exist_ok=True)
     pseud = Pseudonimo(Path(a.sal) if a.sal else Path.home() / ".w2health" / f"{a.tenant}.sal")
     t0 = time.time()
     comps = competencias(a.de, a.ate)
-    faturas = listar_faturas(conn, comps)
+    faturas = listar_faturas(conn, comps, operadora["cd_multi_empresa"])
     print(f"[faturas] {len(faturas)} faturas em {len(comps)} competências", flush=True)
 
-    ext = Extracao(conn, pasta, pseud)
+    ext = Extracao(conn, pasta, pseud, operadora["cd_multi_empresa"])
     cad_res: list = []
 
     def cadastros():
@@ -524,11 +599,16 @@ def main(argv=None) -> int:
     finally:
         ext.fechar_conexoes()
 
+    if cad_res:
+        completar_plano_contratos(pasta / "cadastros", ext.pares_receita, cad_res)
+        completar_procedimentos(pasta / "cadastros", ext.procs_eventos, cad_res)
     arquivos = {nome: r.fechar() for nome, r in
                 (("eventos", ext.calc), ("eventos_fora_calculo", ext.fora),
                  ("receitas_reconhecidas", ext.rec), ("faturas", ext.fat))}
     big = bignumbers(ext, comps)
+    (pasta / "operadora.json").write_text(json.dumps(operadora, ensure_ascii=False, indent=2), encoding="utf-8")
     manifest = {"versao": VERSAO, "tenant": a.tenant, "execucao": execucao, "de": a.de, "ate": a.ate,
+                "operadora": operadora, "concluida": True,
                 "pseudonimizacao": "HMAC-SHA256(sal local)[:16]", "competencia": "FATURA.NR_ANO/NR_MES",
                 "faturas": len(faturas), "cadastros": cad_res or None,
                 "competencias": [{"competencia": c,
@@ -536,13 +616,14 @@ def main(argv=None) -> int:
                                   "arquivos": [{"entidade": nome, **arqs[c]}
                                                for nome, arqs in arquivos.items() if c in arqs]}
                                  for c, b in zip(comps, big)]}
-    manifest["segundos"] = round(time.time() - t0, 1)
-    (pasta / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     with open(pasta / "bignumbers.csv", "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh, delimiter=";")
         w.writerow(list(big[0].keys()))
         w.writerows([fmt(v.quantize(CENTAVO) if isinstance(v, Decimal) else v) for v in b.values()]
                     for b in big)  # o relatório do cliente é em centavos
+    manifest["segundos"] = round(time.time() - t0, 1)
+    # manifest.json por ÚLTIMO: é o sinal de pacote completo para a plataforma detectar a carga
+    (pasta / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     if a.s3:
         enviar_s3(pasta, a.tenant, execucao, ler_env(Path(a.s3_env)))
     print(f"[fim] {ext.linhas:,} linhas de fatos, {pasta} em {manifest['segundos']}s", flush=True)

@@ -33,6 +33,7 @@ TIPO_ATENDIMENTO = {
     "HS": "internacao",     # psiquiátrica
     "HA": "exame",          # ambulatorial em conta hospitalar
     "HI": "internacao",     # não informado
+    "H": "internacao",      # conta hospitalar sem tipo (TP_CONTA_HOSPITALAR nulo)
 }
 
 TIPO_CONTRATO = {"I": "PF", "E": "Empresarial", "A": "Adesao"}

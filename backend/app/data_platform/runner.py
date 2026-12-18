@@ -27,6 +27,7 @@ Garantias (mantidas da Fase 2 e reforçadas):
 from __future__ import annotations
 
 import csv
+import dataclasses
 import hashlib
 import io
 import logging
@@ -405,6 +406,12 @@ def process_ingestion(job: JobRef, *, on_step: Callable[[], None] | None = None,
             if sha256_hex(data) != sha:
                 raise RawIntegrityError(f"conteúdo RAW não confere com o registrado ({nome})")
             files[nome] = data
+        # o TAMANHO já foi admitido na recepção (upload: limite da tela; landing: limite próprio)
+        # e o conteúdo confere byte a byte com o RAW (sha256): o worker não reaplica o teto do
+        # upload a um pacote mensal da landing. Estrutura, colunas e linhas seguem validadas.
+        maior = max((len(d) for d in files.values()), default=0)
+        if maior > lim.max_bytes:
+            lim = dataclasses.replace(lim, max_bytes=maior)
         parsed = validate_files(mapping, files, max_bytes=lim.max_bytes, max_files=lim.max_files, limits=lim)
         summary.received = sum(len(v[1]) for v in parsed.values())
         meta.step(ctx.pipeline_run_id, "raw_read", "OK", t0, objetos=len(objetos))

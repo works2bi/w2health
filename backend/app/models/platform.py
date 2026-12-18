@@ -24,6 +24,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
@@ -53,6 +54,9 @@ class Tenant(ControlBase):
             "status IN ('ACTIVE', 'SUSPENDED', 'INACTIVE')", name="status_valido"
         ),
         CheckConstraint("id ~ '^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$'", name="codigo_valido"),
+        CheckConstraint("registro_ans ~ '^[0-9]{6}$'", name="registro_ans_numerico"),
+        Index("uq_tenants_registro_ans", "registro_ans", unique=True,
+              postgresql_where=text("registro_ans IS NOT NULL")),
     )
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True)  # código/slug imutável
@@ -61,6 +65,10 @@ class Tenant(ControlBase):
     )
     name: Mapped[str] = mapped_column(String(120))
     legal_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    # Operadora: registro ANS (6 dígitos, único entre tenants) e CNPJ. Ver a migration
+    # a2b3c4d5e6f7 — tenant = operadora; o isolamento dos dados é o tenant_id + RLS.
+    registro_ans: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    cnpj: Mapped[str | None] = mapped_column(String(14), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="ACTIVE", server_default="ACTIVE")
     plan_id: Mapped[int | None] = mapped_column(
         ForeignKey("plans.id", ondelete="RESTRICT"), nullable=True, index=True

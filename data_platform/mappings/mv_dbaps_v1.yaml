@@ -5,7 +5,7 @@
 #
 # Carga em DUAS etapas por tenant (todas as entidades são required: false):
 #   1. pacote "cadastros/"            -> especialidades … beneficiarios
-#   2. um pacote por "competencia=…/" -> eventos, receitas_reconhecidas
+#   2. um pacote por "competencia=…/" -> eventos, faturas, receitas_reconhecidas
 # As referências do passo 2 apontam para os cadastros já carregados do mesmo tenant.
 # eventos_fora_calculo.csv (cancelados, fora do escopo) NÃO é carregado: fica no landing
 # para exibição até o canônico ter status no evento (próximo passo).
@@ -70,8 +70,10 @@ entities:
       codigo: {source: cod_prestador, normalize: [strip, upper]}
       nome: {source: nome, normalize: [collapse_spaces]}
       tipo_prestador: {source: tipo_prestador, normalize: [strip, lower]}
-      cidade: {source: municipio, normalize: [collapse_spaces]}
-      uf: {source: uf, normalize: [strip, upper]}
+      # ~59% dos prestadores do MV sem município/UF no cadastro: ausente = NAO INFORMADO / NI
+      # (dimensão região "não informada"), nunca inventado
+      cidade: {source: municipio, normalize: [collapse_spaces], default: "NAO INFORMADO"}
+      uf: {source: uf, normalize: [strip, upper], default: "NI"}
       especialidade_codigo: {source: cod_especialidade_principal, normalize: [strip, upper]}
 
   # grupo_procedimento = GRUPO DE DESPESA DA ANS (consultas, exames, terapias, internação,
@@ -95,8 +97,8 @@ entities:
       data_nascimento: {source: dt_nascimento, type: date}
       plano_codigo: {source: cod_plano, normalize: [strip, upper]}
       contrato_codigo: {source: cod_contrato, normalize: [strip, upper]}
-      cidade: {source: municipio, normalize: [collapse_spaces]}
-      uf: {source: uf, normalize: [strip, upper]}
+      cidade: {source: municipio, normalize: [collapse_spaces], default: "NAO INFORMADO"}
+      uf: {source: uf, normalize: [strip, upper], default: "NI"}
       data_adesao: {source: dt_adesao, type: date}
       data_saida: {source: dt_saida, type: date}
 
@@ -125,6 +127,8 @@ entities:
       valor_pago: {source: vl_pago, type: decimal}
       valor_coparticipacao: {source: vl_coparticipacao, type: decimal}
       granularidade_coparticipacao: {source: granularidade_copart, normalize: [strip, lower]}
+      # linha negativa do MV (estorno/acerto) sai do extrator como "ajuste": admite negativo
+      natureza_lancamento: {source: natureza_lancamento, normalize: [strip, lower], default: "normal"}
 
   # Título de mensalidade (MENS_CONTRATO) = documento de cobrança do contrato. Faturamento
   # emitido = Σ valor_bruto com status 'emitida'; 'cancelada' aparece, não soma.

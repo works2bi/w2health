@@ -234,4 +234,7 @@ MACRORREGIAO_UF = {
     **dict.fromkeys(("DF", "GO", "MT", "MS"), "Centro-Oeste"),
     **dict.fromkeys(("ES", "MG", "RJ", "SP"), "Sudeste"),
     **dict.fromkeys(("PR", "RS", "SC"), "Sul"),
+    # UF não informada pela origem (ex.: cadastro de prestador sem endereço no MV): a região
+    # aparece como "Não informada" nas aberturas — nunca um estado inventado
+    "NI": "Não informada",
 }

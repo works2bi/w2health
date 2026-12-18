@@ -11,22 +11,25 @@ Regras de origem: docs/MAPEAMENTO_MV_DBAPS.md. Princípios:
 * Valor da despesa = linha de pagamento da EQUIPE (ITREMESSA_PRESTADOR_EQUIPE /
   ITCONTA_MED). O item da conta não tem o valor confiável (ver mapeamento, §3).
 * Códigos de lançamento de receita e de-paras ficam em config.py, não aqui.
+* Todo campo texto sai com substr no tamanho da coluna canônica de destino (backend/app/models):
+  descrição longa do MV (TUSS chega a 400) é cortada aqui, nunca estoura a carga.
 """
 
 # --------------------------------------------------------------------------- cadastros
 ESPECIALIDADES = """
-select cd_especialidade cod_especialidade, ds_especialidade nome_especialidade, nr_cbos cbo
+select cd_especialidade cod_especialidade, substr(ds_especialidade,1,80) nome_especialidade,
+       substr(nr_cbos,1,20) cbo
   from especialidade"""
 
 PLANOS = """
-select p.cd_plano cod_plano, p.ds_plano nome_plano, tp.ds_tip_plano tipo_contratacao,
-       p.tp_natureza_juridica natureza_juridica, p.cd_registro_ms registro_ans,
+select p.cd_plano cod_plano, substr(p.ds_plano,1,80) nome_plano, substr(tp.ds_tip_plano,1,30) tipo_contratacao,
+       substr(p.tp_natureza_juridica,1,20) natureza_juridica, substr(p.cd_registro_ms,1,20) registro_ans,
        case when p.cd_grupo_franquia is not null then 'S' else 'N' end tem_coparticipacao
   from plano p left join tip_plano tp on tp.cd_tip_plano = p.cd_tip_plano"""
 
 # nome do contrato NÃO sai: no individual ele é o nome de uma pessoa
 CONTRATOS = """
-select c.cd_contrato cod_contrato, c.tp_contrato tipo_contrato_origem, c.cd_empresa cod_empresa,
+select c.cd_contrato cod_contrato, substr(c.tp_contrato,1,20) tipo_contrato_origem, c.cd_empresa cod_empresa,
        c.sn_ativo ativo, to_char(c.dt_cadastro,'YYYY-MM-DD') dt_cadastro,
        (select to_char(max(d.dt_desligamento),'YYYY-MM-DD') from desliga_contrato d
          where d.cd_contrato = c.cd_contrato and d.dt_reativacao is null) dt_desligamento
@@ -38,9 +41,9 @@ select distinct cd_contrato cod_contrato, cd_plano cod_plano from usuario
  where cd_contrato is not null and cd_plano is not null"""
 
 PRESTADORES = """
-select p.cd_prestador cod_prestador, p.nm_fantasia nome, tp.nm_prestador tipo_prestador,
-       p.tp_credenciamento tipo_credenciamento, p.cd_cnes cnes,
-       cl.nm_localidade municipio, cl.cd_uf uf,
+select p.cd_prestador cod_prestador, substr(p.nm_fantasia,1,100) nome, substr(tp.nm_prestador,1,30) tipo_prestador,
+       substr(p.tp_credenciamento,1,20) tipo_credenciamento, substr(p.cd_cnes,1,20) cnes,
+       substr(cl.nm_localidade,1,80) municipio, substr(cl.cd_uf,1,2) uf,
        (select min(ep.cd_especialidade) keep (dense_rank first order by
                case when ep.sn_principal = 'S' then 0 else 1 end)
           from especialidade_prestador ep where ep.cd_prestador = p.cd_prestador) cod_especialidade_principal
@@ -50,29 +53,44 @@ select p.cd_prestador cod_prestador, p.nm_fantasia nome, tp.nm_prestador tipo_pr
 
 # catálogo inteiro (352 mil linhas, ~30 MB): mais barato que filtrar por lista
 PROCEDIMENTOS = """
-select p.cd_procedimento cod_procedimento, p.ds_procedimento descricao,
-       p.cd_item_despesa cod_grupo_despesa_ans, idp.ds_item_despesa grupo_despesa_ans,
-       p.tp_natureza natureza_procedimento, g.cd_grupo_procedimento cod_grupo_procedimento,
-       g.ds_grupo_procedimento grupo_procedimento, g.tp_gru_pro tipo_grupo, p.cd_tiss codigo_tuss,
-       p.tp_codificacao tabela
+select substr(p.cd_procedimento,1,20) cod_procedimento, substr(p.ds_procedimento,1,120) descricao,
+       p.cd_item_despesa cod_grupo_despesa_ans, substr(idp.ds_item_despesa,1,60) grupo_despesa_ans,
+       substr(p.tp_natureza,1,20) natureza_procedimento, g.cd_grupo_procedimento cod_grupo_procedimento,
+       substr(g.ds_grupo_procedimento,1,60) grupo_procedimento, substr(g.tp_gru_pro,1,20) tipo_grupo,
+       substr(p.cd_tiss,1,20) codigo_tuss, substr(p.tp_codificacao,1,20) tabela
   from procedimento p
   left join item_despesa idp on idp.cd_item_despesa = p.cd_item_despesa
   left join grupo_procedimento g on g.cd_grupo_procedimento = p.cd_grupo_procedimento"""
 
 # matrícula sai crua APENAS para o hash; data de nascimento truncada no mês
 BENEFICIARIOS = """
-select u.cd_matricula matricula, u.tp_sexo sexo, to_char(trunc(u.dt_nascimento,'MM'),'YYYY-MM-DD') dt_nascimento,
+select u.cd_matricula matricula, substr(u.tp_sexo,1,1) sexo, to_char(trunc(u.dt_nascimento,'MM'),'YYYY-MM-DD') dt_nascimento,
        u.cd_plano cod_plano, u.cd_contrato cod_contrato,
-       coalesce(u.nm_cidade, c.nm_cidade) municipio, coalesce(u.nm_uf, c.nm_uf) uf,
-       to_char(u.dt_cadastro,'YYYY-MM-DD') dt_adesao, u.sn_titular titular,
-       d.dt_saida, d.cd_mot_desligamento cod_motivo_saida
+       substr(coalesce(u.nm_cidade, c.nm_cidade),1,80) municipio, substr(coalesce(u.nm_uf, c.nm_uf),1,2) uf,
+       to_char(u.dt_cadastro,'YYYY-MM-DD') dt_adesao, substr(u.sn_titular,1,1) titular,
+       -- desligamento ANTERIOR à adesão atual = beneficiário que saiu e voltou: está ativo
+       case when d.dt_saida >= trunc(u.dt_cadastro) then to_char(d.dt_saida,'YYYY-MM-DD') end dt_saida,
+       case when d.dt_saida >= trunc(u.dt_cadastro) then d.cd_mot_desligamento end cod_motivo_saida
   from usuario u
   left join contrato c on c.cd_contrato = u.cd_contrato
   left join (select cd_matricula,
-                    to_char(max(dt_desligamento),'YYYY-MM-DD') dt_saida,
+                    max(dt_desligamento) dt_saida,
                     max(cd_mot_desligamento) keep (dense_rank last order by dt_desligamento) cd_mot_desligamento
                from desligamento where dt_reativacao is null group by cd_matricula) d
          on d.cd_matricula = u.cd_matricula"""
+
+# --------------------------------------------------------------------------- operadora
+# A empresa da base que vira o TENANT. MULTI_EMPRESAS_MV_SAUDE (só as empresas que são plano
+# de saúde) guarda também senhas, tokens e dados pessoais de representantes: só as colunas de
+# identificação da empresa saem daqui, nunca `select *`.
+OPERADORAS = """
+select me.cd_multi_empresa, substr(me.ds_multi_empresa,1,120) nome, substr(me.ds_razao_social,1,160) razao_social,
+       lpad(to_char(me.cd_cgc), 14, '0') cnpj, substr(me.cd_uf,1,2) uf, substr(me.sn_ativo,1,1) ativa,
+       substr(to_char(s.nr_ans),1,10) registro_ans, substr(s.tp_operadora,1,10) tipo_operadora,
+       substr(s.tp_porte_operadora,1,10) porte
+  from dbamv.multi_empresas me
+  join dbamv.multi_empresas_mv_saude s on s.cd_multi_empresa = me.cd_multi_empresa
+ order by me.cd_multi_empresa"""
 
 # --------------------------------------------------------------------------- fatos
 # Estratégia: (1) lista as FATURAS do período (tabela pequena); (2) puxa as contas de UMA
@@ -83,23 +101,23 @@ select u.cd_matricula matricula, u.tp_sexo sexo, to_char(trunc(u.dt_nascimento,'
 FATURAS = """
 select cd_fatura, nr_ano||'-'||nr_mes competencia,
        case when nr_ano_pagto is not null then nr_ano_pagto||'-'||lpad(nr_mes_pagto,2,'0') end competencia_pagamento,
-       sn_fechado fatura_fechada
+       substr(sn_fechado,1,1) fatura_fechada
   from fatura
- where nr_ano between :ano_de and :ano_ate"""
+ where nr_ano between :ano_de and :ano_ate and cd_multi_empresa = :empresa"""
 
 EVENTOS_AMB = """
 select /*+ leading(l r i e) use_nl(r i e) index(r IND_REM_PREST_LOTE_FK_I) */
        'AMB:'||e.cd_remessa||':'||e.cd_lancamento||':'||e.cd_equipe_medica_lancmto id_item,
        i.cd_usuario matricula, e.cd_prestador cod_prestador, r.cd_prestador cod_estabelecimento,
-       i.cd_prestador_solicitante cod_solicitante, i.cd_procedimento cod_procedimento,
+       i.cd_prestador_solicitante cod_solicitante, substr(i.cd_procedimento,1,20) cod_procedimento,
        coalesce(i.cd_especialidade, r.cd_especialidade) cod_especialidade,
        to_char(i.dt_realizado,'YYYY-MM-DD') dt_atendimento,
-       to_char(l.cd_tipo_atendimento) tipo_atendimento_origem, i.tp_carater_solicitacao carater,
+       substr(to_char(l.cd_tipo_atendimento),1,20) tipo_atendimento_origem, substr(i.tp_carater_solicitacao,1,10) carater,
        i.qt_pago qtd, e.vl_conta vl_apresentado, e.vl_pago vl_pago, e.vl_franquia vl_coparticipacao,
-       i.nr_guia nr_guia, to_char(r.cd_remessa) nr_conta, i.cd_motivo cod_motivo_glosa,
-       i.tp_situacao situacao_auditoria, e.sn_pago repassado,
+       substr(i.nr_guia,1,60) nr_guia, to_char(r.cd_remessa) nr_conta, substr(i.cd_motivo,1,20) cod_motivo_glosa,
+       substr(i.tp_situacao,1,10) situacao_auditoria, substr(e.sn_pago,1,1) repassado,
        case when i.dt_usuario_cancelamento is not null then 'S' else 'N' end cancelado,
-       i.tp_beneficiario tipo_beneficiario
+       substr(i.tp_beneficiario,1,10) tipo_beneficiario
   from lote l
   join remessa_prestador r on r.cd_lote = l.cd_lote
   join itremessa_prestador i on i.cd_remessa = r.cd_remessa
@@ -113,14 +131,14 @@ EVENTOS_HOS = """
 select /*+ leading(l c i m) use_nl(c i m) index(c CONTA_HOSP_LOTE_FK_I) */
        'HOS:'||m.cd_conta_hospitalar||':'||m.cd_lancamento||':'||m.cd_equipe_medica_lancmto id_item,
        c.cd_usuario matricula, m.cd_prestador cod_prestador, c.cd_prestador cod_estabelecimento,
-       to_char(null) cod_solicitante, i.cd_procedimento cod_procedimento, to_char(null) cod_especialidade,
+       to_char(null) cod_solicitante, substr(i.cd_procedimento,1,20) cod_procedimento, to_char(null) cod_especialidade,
        to_char(i.dt_lancamento,'YYYY-MM-DD') dt_atendimento,
-       'H'||c.tp_conta_hospitalar tipo_atendimento_origem, c.tp_carater_internacao carater,
+       substr('H'||c.tp_conta_hospitalar,1,20) tipo_atendimento_origem, substr(c.tp_carater_internacao,1,10) carater,
        i.qt_paga qtd, m.vl_conta vl_apresentado, m.vl_pago vl_pago, m.vl_franquia vl_coparticipacao,
-       c.nr_guia nr_guia, to_char(c.cd_conta_hospitalar) nr_conta, i.cd_motivo cod_motivo_glosa,
-       i.tp_situacao situacao_auditoria, m.sn_pago repassado,
+       substr(c.nr_guia,1,60) nr_guia, to_char(c.cd_conta_hospitalar) nr_conta, substr(i.cd_motivo,1,20) cod_motivo_glosa,
+       substr(i.tp_situacao,1,10) situacao_auditoria, substr(m.sn_pago,1,1) repassado,
        case when i.dt_usuario_cancelamento is not null then 'S' else 'N' end data_auditoria_preenchida,
-       c.tp_beneficiario tipo_beneficiario
+       substr(c.tp_beneficiario,1,10) tipo_beneficiario
   from lote l
   join conta_hospitalar c on c.cd_lote = l.cd_lote
   join itconta_hospitalar i on i.cd_conta_hospitalar = c.cd_conta_hospitalar
@@ -137,7 +155,7 @@ select mu.cd_contrato cod_contrato, mu.cd_plano cod_plano,
   join mens_usuario mu on mu.cd_mens_contrato = mc.cd_mens_contrato
   join itmens_usuario it on it.cd_mens_usuario = mu.cd_mens_usuario
   join lcto_mensalidade lm on lm.cd_lcto_mensalidade = it.cd_lcto_mensalidade
- where mc.nr_ano = :ano and mc.nr_mes = :mes
+ where mc.nr_ano = :ano and mc.nr_mes = :mes and mc.cd_multi_empresa = :empresa
    and mc.dt_cancelamento is null and nvl(mc.tp_receita,'M') <> 'C'
    and it.cd_lcto_mensalidade in ({lctos})
  group by mu.cd_contrato, mu.cd_plano"""
@@ -151,4 +169,4 @@ select to_char(mc.cd_mens_contrato) numero_documento, mc.cd_contrato contrato_co
        mc.vl_mensalidade valor_bruto,
        case when mc.dt_cancelamento is not null or mc.tp_receita = 'C' then 'cancelada' else 'emitida' end status
   from mens_contrato mc
- where mc.nr_ano = :ano and mc.nr_mes = :mes"""
+ where mc.nr_ano = :ano and mc.nr_mes = :mes and mc.cd_multi_empresa = :empresa"""

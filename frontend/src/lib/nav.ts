@@ -54,6 +54,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { href: "/admin/tenants", label: "Tenants", platform: true },
       { href: "/admin/planos", label: "Planos", platform: true },
       { href: "/admin/features", label: "Features", platform: true },
+      { href: "/admin/cargas", label: "Cargas", platform: true },
       { href: "/admin/integracoes", label: "Integrações", platform: true },
       { href: "/admin/usuarios", label: "Usuários", platform: true },
       { href: "/admin/identidade", label: "Branding", platform: true },
@@ -93,6 +94,7 @@ const ROTULOS_SEGMENTO: Record<string, string> = {
   features: "Features",
   tenants: "Tenants",
   integracoes: "Integrações",
+  cargas: "Cargas",
   "alertas-email": "Alertas por E-mail",
   "planos-acao": "Planos de Ação",
 };
