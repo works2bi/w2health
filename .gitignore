@@ -33,3 +33,10 @@ backend/var/
 
 # Segredos do deployment de referência (nunca versionar)
 deploy/secrets/
+
+# Credenciais de bases de clientes (nunca versionar)
+mv.env
+*.env
+s3.env
+*.sal
+extracoes/

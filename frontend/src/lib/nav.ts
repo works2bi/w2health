@@ -26,6 +26,7 @@ export const NAV_SECTIONS: NavSection[] = [
     title: "Análise",
     items: [
       { href: "/", label: "Visão Executiva", feature: "executive_overview", permission: "analytics:read", tenant: true },
+      { href: "/conferencia", label: "Big Numbers", feature: "loss_ratio_intelligence", permission: "analytics:read", tenant: true },
       { href: "/sinistralidade", label: "Sinistralidade", feature: "loss_ratio_intelligence", permission: "analytics:read", tenant: true },
       { href: "/contratos", label: "Contratos", feature: "contract_intelligence", permission: "analytics:read", tenant: true },
       { href: "/prestadores", label: "Prestadores", feature: "provider_intelligence", permission: "analytics:read", tenant: true },

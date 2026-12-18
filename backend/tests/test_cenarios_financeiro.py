@@ -389,3 +389,34 @@ def test_tenant_so_com_receita_legada_continua_igual(db):
     )  # funciona, sem sinistralidade contratual
     falhas = [v for v in rf.verificar(db, [date(2026, 7, 1)]) if v.status == rf.FAIL]
     assert not falhas, [f.as_dict() for f in falhas]
+
+
+# ------------------------------------------------------------------ big numbers (onboarding)
+def test_bignumbers_sao_os_mesmos_numeros_das_demais_telas(fin):
+    from app.analytics import bignumbers
+
+    linhas = {r["competencia"]: r for r in bignumbers.tabela(fin)}
+    b = linhas[MAR.isoformat()]
+    assert b["faturamento_emitido"] == receitas.composicao(fin, MAR)["faturamento"]["total"]
+    gold = {r["competencia"]: r for r in sinistralidade.serie(fin)}[MAR.isoformat()]
+    assert b["receita_contraprestacao"] == gold["receita"]
+    assert b["despesa_liquida"] == gold["despesa"]
+    assert b["contas_pago"] == round(b["contas_apresentado"] - b["glosa"], 2)
+    assert b["sinistralidade"] == gold["sinistralidade"]
+    assert [r["competencia"] for r in bignumbers.tabela(fin, de=MAR, ate=MAR)] == [MAR.isoformat()]
+
+
+def test_bignumbers_titulo_cancelado_aparece_mas_nao_soma(fin):
+    from app.analytics import bignumbers
+    from app.models.financeiro import Fatura
+
+    antes = {r["competencia"]: r for r in bignumbers.tabela(fin)}[MAR.isoformat()]
+    ctr = fin.execute(text("SELECT min(id) FROM contratos WHERE tenant_id = :t"), {"t": lab.TENANT}).scalar()
+    fin.add(Fatura(tenant_id=lab.TENANT, numero_documento="FAT-CANCELADA-TESTE", unidade_cobranca="contrato",
+                   id_contrato=ctr, competencia_faturamento=MAR, valor_bruto=999, valor_desconto=0, valor_acrescimo=0,
+                   valor_total=999, status="cancelada"))
+    fin.flush()
+    depois = {r["competencia"]: r for r in bignumbers.tabela(fin)}[MAR.isoformat()]
+    assert depois["faturamento_emitido"] == antes["faturamento_emitido"]
+    assert depois["faturamento_cancelado"] == antes["faturamento_cancelado"] + 999
+    assert depois["titulos_cancelados"] == antes["titulos_cancelados"] + 1

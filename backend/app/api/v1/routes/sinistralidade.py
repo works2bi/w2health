@@ -16,7 +16,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from app.analytics import benchmark, cohorts, decomposition
+from app.analytics import benchmark, bignumbers, cohorts, decomposition
 from app.analytics import sinistralidade as sin
 from app.api.v1.routes._common import (
     analytics_guard,
@@ -67,6 +67,16 @@ def benchmark_mercado(
 @router.get("/evolucao", summary="Série mensal com sinistralidade, acumulado 12m e variações")
 def evolucao(db: Session = Depends(get_tenant_db)) -> dict:
     return {"serie": sin.serie(db)}
+
+
+@router.get("/bignumbers", summary="Big numbers por competência: faturamento emitido, contraprestação, "
+                                  "contas médicas (apresentado, glosa, pago), copart e sinistralidade")
+def big_numbers(
+    de: date | None = Query(None, description="primeira competência (AAAA-MM-01)"),
+    ate: date | None = Query(None, description="última competência (AAAA-MM-01)"),
+    db: Session = Depends(get_tenant_db),
+) -> dict:
+    return {"competencias": bignumbers.tabela(db, de, ate)}
 
 
 @router.get(

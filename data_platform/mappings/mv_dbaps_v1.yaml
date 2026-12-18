@@ -1,0 +1,155 @@
+# MAPPING EXECUTÁVEL — MV Soul (schema DBAPS), pacote gerado por extractors/mv_dbaps
+#   SOURCE: pacote do extrator (nomes de coluna em linguagem de negócio, já traduzidos do
+#           DBAPS pelo extrator — ver docs/MAPEAMENTO_MV_DBAPS.md)
+#   TARGET: contrato operacional canônico v1 (backend/app/data_platform/canonical.py)
+#
+# Carga em DUAS etapas por tenant (todas as entidades são required: false):
+#   1. pacote "cadastros/"            -> especialidades … beneficiarios
+#   2. um pacote por "competencia=…/" -> eventos, receitas_reconhecidas
+# As referências do passo 2 apontam para os cadastros já carregados do mesmo tenant.
+# eventos_fora_calculo.csv (cancelados, fora do escopo) NÃO é carregado: fica no landing
+# para exibição até o canônico ter status no evento (próximo passo).
+
+mapping_id: mv_dbaps
+version: 1
+description: "MV Soul / DBAPS via extrator W2Health — despesa pela linha de pagamento da equipe."
+
+# valor_pago do MV = valor pago ao prestador, antes da coparticipação (cobrada à parte na
+# mensalidade, lançamento 7). O DQ confirma.
+financeiro:
+  valor_pago: antes_coparticipacao
+
+source_format:
+  type: csv
+  delimiter: ";"
+  encoding: utf-8
+  decimal_separator: "."
+  date_formats: ["%Y-%m-%d"]
+
+quality:
+  max_rejected_ratio: 0.0
+
+reconciliation:
+  financial_tolerance_abs: 0.01
+  count_tolerance_abs: 0
+
+entities:
+  - source_entity: especialidades
+    target_entity: especialidade
+    required: false
+    fields:
+      codigo: {source: cod_especialidade, normalize: [strip, upper]}
+      nome: {source: nome_especialidade, normalize: [collapse_spaces]}
+
+  - source_entity: planos
+    target_entity: plano
+    required: false
+    fields:
+      codigo: {source: cod_plano, normalize: [strip, upper]}
+      nome: {source: nome_plano, normalize: [collapse_spaces]}
+      tem_coparticipacao: {source: tem_coparticipacao, type: bool}
+
+  - source_entity: contratos
+    target_entity: contrato
+    required: false
+    fields:
+      codigo: {source: cod_contrato, normalize: [strip, upper]}
+      tipo: {source: tipo_contrato, normalize: [strip]}
+
+  - source_entity: plano_contratos
+    target_entity: plano_contrato
+    required: false
+    fields:
+      contrato_codigo: {source: cod_contrato, normalize: [strip, upper]}
+      plano_codigo: {source: cod_plano, normalize: [strip, upper]}
+
+  - source_entity: prestadores
+    target_entity: prestador
+    required: false
+    fields:
+      codigo: {source: cod_prestador, normalize: [strip, upper]}
+      nome: {source: nome, normalize: [collapse_spaces]}
+      tipo_prestador: {source: tipo_prestador, normalize: [strip, lower]}
+      cidade: {source: municipio, normalize: [collapse_spaces]}
+      uf: {source: uf, normalize: [strip, upper]}
+      especialidade_codigo: {source: cod_especialidade_principal, normalize: [strip, upper]}
+
+  # grupo_procedimento = GRUPO DE DESPESA DA ANS (consultas, exames, terapias, internação,
+  # outros atendimentos ambulatoriais, demais despesas) — vira a dimensão "grupo_despesa"
+  - source_entity: procedimentos
+    target_entity: procedimento
+    required: false
+    fields:
+      codigo: {source: cod_procedimento, normalize: [strip, upper]}
+      descricao: {source: descricao, normalize: [collapse_spaces]}
+      especialidade_codigo: {source: cod_especialidade, normalize: [strip, upper]}
+      grupo_procedimento: {source: grupo_despesa_ans, normalize: [collapse_spaces], default: "NAO INFORMADO"}
+
+  - source_entity: beneficiarios
+    target_entity: beneficiario
+    required: false
+    fields:
+      # já pseudonimizada pelo extrator (HMAC com sal que fica no cliente)
+      codigo: {source: matricula, normalize: [strip, upper]}
+      sexo: {source: sexo, normalize: [strip, upper]}
+      data_nascimento: {source: dt_nascimento, type: date}
+      plano_codigo: {source: cod_plano, normalize: [strip, upper]}
+      contrato_codigo: {source: cod_contrato, normalize: [strip, upper]}
+      cidade: {source: municipio, normalize: [collapse_spaces]}
+      uf: {source: uf, normalize: [strip, upper]}
+      data_adesao: {source: dt_adesao, type: date}
+      data_saida: {source: dt_saida, type: date}
+
+  - source_entity: eventos
+    target_entity: evento_assistencial
+    required: false
+    load_strategy: COMPETENCIA_SNAPSHOT
+    fields:
+      source_record_id: {source: id_item, normalize: [strip]}
+      beneficiario_codigo: {source: matricula, normalize: [strip, upper]}
+      prestador_codigo: {source: cod_prestador, normalize: [strip, upper]}
+      estabelecimento_codigo: {source: cod_estabelecimento, normalize: [strip, upper]}
+      prestador_solicitante_codigo: {source: cod_solicitante, normalize: [strip, upper]}
+      procedimento_codigo: {source: cod_procedimento, normalize: [strip, upper]}
+      especialidade_codigo: {source: cod_especialidade, normalize: [strip, upper]}
+      data_evento: {source: dt_atendimento, type: date}
+      # DECISÃO DE ONBOARDING: competência = competência da FATURA do prestador (como o MV agrega)
+      competencia: {source: competencia, type: month, date_format: "%Y-%m"}
+      competencia_pagamento: {source: competencia_pagamento, type: month, date_format: "%Y-%m"}
+      numero_guia: {source: nr_guia, normalize: [strip, upper]}
+      numero_conta: {source: nr_conta, normalize: [strip]}
+      tipo_atendimento: {source: tipo_atendimento, normalize: [strip, lower]}
+      quantidade: {source: qtd, type: int, default: 1}
+      valor_apresentado: {source: vl_apresentado, type: decimal}
+      valor_glosado: {source: vl_glosa, type: decimal, default: 0}
+      valor_pago: {source: vl_pago, type: decimal}
+      valor_coparticipacao: {source: vl_coparticipacao, type: decimal}
+      granularidade_coparticipacao: {source: granularidade_copart, normalize: [strip, lower]}
+
+  # Título de mensalidade (MENS_CONTRATO) = documento de cobrança do contrato. Faturamento
+  # emitido = Σ valor_bruto com status 'emitida'; 'cancelada' aparece, não soma.
+  - source_entity: faturas
+    target_entity: fatura
+    required: false
+    fields:
+      numero_documento: {source: numero_documento, normalize: [strip, upper]}
+      unidade_cobranca: {source: unidade_cobranca, normalize: [strip, lower]}
+      contrato_codigo: {source: contrato_codigo, normalize: [strip, upper]}
+      competencia_faturamento: {source: competencia_faturamento, type: month, date_format: "%Y-%m"}
+      data_emissao: {source: data_emissao, type: date}
+      data_vencimento: {source: data_vencimento, type: date}
+      valor_bruto: {source: valor_bruto, type: decimal}
+      status: {source: status, normalize: [strip, lower]}
+
+  - source_entity: receitas_reconhecidas
+    target_entity: receita_reconhecida
+    required: false
+    load_strategy: COMPETENCIA_SNAPSHOT
+    fields:
+      source_record_id: {source: id_lancamento, normalize: [strip]}
+      competencia: {source: competencia, type: month, date_format: "%Y-%m"}
+      contrato_codigo: {source: cod_contrato, normalize: [strip, upper]}
+      plano_codigo: {source: cod_plano, normalize: [strip, upper]}
+      natureza: {source: natureza, normalize: [strip, lower]}
+      quantidade_beneficiarios: {source: qtd_vidas, type: int}
+      receita_contraprestacao: {source: vl_reconhecido, type: decimal}
