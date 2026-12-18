@@ -190,6 +190,6 @@ Consultas só com `COUNT`/`SUM`/`GROUP BY`, sem nenhuma coluna de pessoa:
   instalação do MV. Os scripts abrem a sessão com `SET TRANSACTION READ ONLY`, mas o
   correto é a operadora criar um usuário só de leitura.
 - A credencial fica em `mv.env` na raiz (no `.gitignore`).
-- Conexão: driver `oracledb` em modo thick, com o Oracle Instant Client 23 em
-  `C:\Users\camil\oracle\instantclient_23_0` (a senha usa o verificador 10G, que o modo
+- Conexão: driver `oracledb` em modo thick, com o Oracle Instant Client 23
+  (caminho em `ORACLE_INSTANT_CLIENT` ou `instant_client` no mv.env; a senha usa o verificador 10G, que o modo
   thin não aceita).
