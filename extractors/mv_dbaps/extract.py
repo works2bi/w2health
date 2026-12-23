@@ -254,7 +254,8 @@ EVENTO_COLS = ["id_item", "matricula", "cod_prestador", "cod_estabelecimento", "
                "competencia_pagamento", "tipo_atendimento", "tipo_atendimento_origem", "carater",
                "qtd", "vl_apresentado", "vl_glosa", "vl_pago", "vl_coparticipacao",
                "granularidade_copart", "nr_guia", "nr_conta", "status", "situacao_auditoria",
-               "repassado", "cod_motivo_glosa", "tipo_beneficiario", "origem", "natureza_lancamento"]
+               "repassado", "cod_motivo_glosa", "tipo_beneficiario", "origem", "natureza_lancamento",
+               "competencia_apresentacao", "base_apresentacao"]
 RECEITA_COLS = ["id_lancamento", "competencia", "cod_contrato", "cod_plano", "natureza",
                 "qtd_vidas", "vl_reconhecido"]
 FATURA_COLS = ["numero_documento", "unidade_cobranca", "contrato_codigo", "competencia_faturamento",
@@ -309,6 +310,7 @@ class Extracao:
         self.rec = Roteador(pasta, "receitas_reconhecidas.csv", RECEITA_COLS)
         self.fat = Roteador(pasta, "faturas.csv", FATURA_COLS)
         self.contas: dict[tuple[str, str], Totais] = {}   # (competência, AMB|HOS)
+        self.contas_apr: dict[tuple[str, str], Totais] = {}  # (mês de apresentação, conta|fatura)
         self.receita: dict[str, Decimal] = {}
         self.pares_receita: set[tuple] = set()  # (contrato, plano) vistos na receita
         self.procs_eventos: set[str] = set()    # procedimentos usados na despesa
@@ -343,6 +345,8 @@ class Extracao:
         sql = q.EVENTOS_AMB if origem == "AMB" else q.EVENTOS_HOS
         comp, comp_pag, fechada = fatura["competencia"], fatura["competencia_pagamento"], fatura["fatura_fechada"]
         tot = Totais()
+        apr: dict[tuple[str, str], Totais] = {}
+        apr_fatura = fatura.get("apresentacao_fatura") or comp
         calc, fora, procs = [], [], set()
         gen = linhas(self.con(), sql, fatura=fatura["cd_fatura"])
         ix = {c: i for i, c in enumerate(next(gen))}
@@ -363,6 +367,8 @@ class Extracao:
                 # canônico admite negativo; soma igual ao relatório do MV
                 natureza = "ajuste" if ap < 0 or pg < 0 or (qtd is not None and qtd < 0) else "normal"
                 procs.add(r[ix["cod_procedimento"]])
+                apr_conta = r[ix["apresentacao_conta"]]
+                comp_apr, base_apr = (apr_conta, "conta") if apr_conta else (apr_fatura, "fatura")
                 linha = [r[ix["id_item"]], self.pseud(r[ix["matricula"]]), r[ix["cod_prestador"]],
                          r[ix["cod_estabelecimento"]], r[ix["cod_solicitante"]], r[ix["cod_procedimento"]],
                          r[ix["cod_especialidade"]], r[ix["dt_atendimento"]], comp, comp_pag,
@@ -370,13 +376,19 @@ class Extracao:
                          int(qtd.to_integral_value()) if qtd is not None else None, ap, gl, pg, cp,
                          "item" if cp is not None else "", r[ix["nr_guia"]], r[ix["nr_conta"]], status,
                          r[ix["situacao_auditoria"]], r[ix["repassado"]], r[ix["cod_motivo_glosa"]],
-                         r[ix["tipo_beneficiario"]], origem, natureza]
+                         r[ix["tipo_beneficiario"]], origem, natureza, comp_apr, base_apr]
                 if cancelado != "S":  # universo do big number de contas médicas
                     tot.apresentado += ap
                     tot.pago += pg
                     tot.glosa += gl
                     tot.copart += cp or D0
                     tot.n += 1
+                    t = apr.setdefault((comp_apr, base_apr), Totais())
+                    t.apresentado += ap
+                    t.pago += pg
+                    t.glosa += gl
+                    t.copart += cp or D0
+                    t.n += 1
                 (calc if tipo is not None and status in cfg.STATUS_CALCULO else fora).append(linha)
             self.calc.escrever(comp, calc)
             self.fora.escrever(comp, fora)
@@ -384,6 +396,8 @@ class Extracao:
             calc, fora = [], []
         with self.trava:
             self.contas.setdefault((comp, origem), Totais()).somar(tot)
+            for k, t in apr.items():
+                self.contas_apr.setdefault(k, Totais()).somar(t)
             self.procs_eventos |= procs
         self._contar(n)
 
@@ -491,6 +505,8 @@ def bignumbers(ext: Extracao, comps: list[str]) -> list[dict]:
         tot = Totais()
         tot.somar(amb)
         tot.somar(hos)
+        ap_c = ext.contas_apr.get((comp, "conta"), Totais())
+        ap_f = ext.contas_apr.get((comp, "fatura"), Totais())
         out.append({"competencia": comp,
                     "faturamento_emitido": ext.faturamento.get(comp, D0),
                     "receita_contraprestacao": ext.receita.get(comp, D0),
@@ -498,7 +514,13 @@ def bignumbers(ext: Extracao, comps: list[str]) -> list[dict]:
                     "glosa": tot.glosa, "coparticipacao": tot.copart,
                     "amb_apresentado": amb.apresentado, "amb_pago": amb.pago,
                     "hos_apresentado": hos.apresentado, "hos_pago": hos.pago,
-                    "linhas_contas": tot.n})
+                    "linhas_contas": tot.n,
+                    # mesma despesa pelo MÊS DE APRESENTAÇÃO da conta; *_pela_fatura = parte
+                    # sem data na conta (MV vazio) que usou a apresentação da fatura
+                    "apres_apresentado": ap_c.apresentado + ap_f.apresentado,
+                    "apres_pago": ap_c.pago + ap_f.pago, "apres_glosa": ap_c.glosa + ap_f.glosa,
+                    "apres_linhas": ap_c.n + ap_f.n,
+                    "apres_apresentado_pela_fatura": ap_f.apresentado})
     return out
 
 

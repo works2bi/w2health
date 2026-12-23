@@ -98,10 +98,14 @@ select me.cd_multi_empresa, substr(me.ds_multi_empresa,1,120) nome, substr(me.ds
 # / CONTA_HOSPITALAR(CD_LOTE) -> itens e equipe pela PK. Nada de filtro em expressão
 # (nr_ano||nr_mes) que desliga índice e faz o Oracle varrer 22 milhões de linhas.
 # Competência, competência de pagamento e fatura fechada vêm da lista de faturas (Python).
+# DUAS bases de mês para contas médicas: a da FATURA do prestador (competência) e a da
+# APRESENTAÇÃO da conta (REMESSA_PRESTADOR / CONTA_HOSPITALAR.DT_APRESENTACAO; vazia no MV
+# em parte do ambulatorial -> usa a da fatura e marca). Relatórios do MV usam uma ou outra.
 FATURAS = """
 select cd_fatura, nr_ano||'-'||nr_mes competencia,
        case when nr_ano_pagto is not null then nr_ano_pagto||'-'||lpad(nr_mes_pagto,2,'0') end competencia_pagamento,
-       substr(sn_fechado,1,1) fatura_fechada
+       substr(sn_fechado,1,1) fatura_fechada,
+       to_char(dt_apresentacao,'YYYY-MM') apresentacao_fatura
   from fatura
  where nr_ano between :ano_de and :ano_ate and cd_multi_empresa = :empresa"""
 
@@ -117,7 +121,8 @@ select /*+ leading(l r i e) use_nl(r i e) index(r IND_REM_PREST_LOTE_FK_I) */
        substr(i.nr_guia,1,60) nr_guia, to_char(r.cd_remessa) nr_conta, substr(i.cd_motivo,1,20) cod_motivo_glosa,
        substr(i.tp_situacao,1,10) situacao_auditoria, substr(e.sn_pago,1,1) repassado,
        case when i.dt_usuario_cancelamento is not null then 'S' else 'N' end cancelado,
-       substr(i.tp_beneficiario,1,10) tipo_beneficiario
+       substr(i.tp_beneficiario,1,10) tipo_beneficiario,
+       to_char(r.dt_apresentacao,'YYYY-MM') apresentacao_conta
   from lote l
   join remessa_prestador r on r.cd_lote = l.cd_lote
   join itremessa_prestador i on i.cd_remessa = r.cd_remessa
@@ -138,7 +143,8 @@ select /*+ leading(l c i m) use_nl(c i m) index(c CONTA_HOSP_LOTE_FK_I) */
        substr(c.nr_guia,1,60) nr_guia, to_char(c.cd_conta_hospitalar) nr_conta, substr(i.cd_motivo,1,20) cod_motivo_glosa,
        substr(i.tp_situacao,1,10) situacao_auditoria, substr(m.sn_pago,1,1) repassado,
        case when i.dt_usuario_cancelamento is not null then 'S' else 'N' end data_auditoria_preenchida,
-       substr(c.tp_beneficiario,1,10) tipo_beneficiario
+       substr(c.tp_beneficiario,1,10) tipo_beneficiario,
+       to_char(c.dt_apresentacao,'YYYY-MM') apresentacao_conta
   from lote l
   join conta_hospitalar c on c.cd_lote = l.cd_lote
   join itconta_hospitalar i on i.cd_conta_hospitalar = c.cd_conta_hospitalar

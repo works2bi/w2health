@@ -302,9 +302,9 @@ export function Table({ children }: { children: ReactNode }) {
   );
 }
 
-export function Th({ children, className = "" }: { children?: ReactNode; className?: string }) {
+export function Th({ children, className = "", colSpan }: { children?: ReactNode; className?: string; colSpan?: number }) {
   return (
-    <th className={`border-b border-slate-200 px-3 py-2 text-xs font-medium uppercase tracking-wide text-slate-400 ${className}`}>
+    <th colSpan={colSpan} className={`border-b border-slate-200 px-3 py-2 text-xs font-medium uppercase tracking-wide text-slate-400 ${className}`}>
       {children}
     </th>
   );

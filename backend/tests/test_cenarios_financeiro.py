@@ -420,3 +420,30 @@ def test_bignumbers_titulo_cancelado_aparece_mas_nao_soma(fin):
     assert depois["faturamento_emitido"] == antes["faturamento_emitido"]
     assert depois["faturamento_cancelado"] == antes["faturamento_cancelado"] + 999
     assert depois["titulos_cancelados"] == antes["titulos_cancelados"] + 1
+
+
+def test_bignumbers_contas_nas_duas_bases_de_mes(fin):
+    """Mesmos eventos, dois agrupamentos: pela competência (fatura) e pela apresentação.
+    Mover a apresentação de um evento muda só a coluna de apresentação; o total é o mesmo."""
+    from app.analytics import bignumbers
+
+    t = {"t": lab.TENANT}
+    fin.execute(text("UPDATE eventos_assistenciais SET competencia_apresentacao = competencia "
+                     "WHERE tenant_id = :t"), t)
+    linhas = {r["competencia"]: r for r in bignumbers.tabela(fin)}
+    b = linhas[MAR.isoformat()]
+    assert b["apres_apresentado"] == b["contas_apresentado"]
+    assert b["apres_glosa"] == b["glosa"]
+    assert b["apres_pago"] == round(b["apres_apresentado"] - b["apres_glosa"], 2)
+
+    ev = fin.execute(text("SELECT id, valor_apresentado FROM eventos_assistenciais "
+                          "WHERE tenant_id = :t AND competencia = :m ORDER BY id LIMIT 1"),
+                     {**t, "m": MAR}).one()
+    abr = date(MAR.year + (MAR.month == 12), MAR.month % 12 + 1, 1)
+    fin.execute(text("UPDATE eventos_assistenciais SET competencia_apresentacao = :a WHERE id = :i"),
+                {"a": abr, "i": ev.id})
+    depois = {r["competencia"]: r for r in bignumbers.tabela(fin)}
+    assert depois[MAR.isoformat()]["contas_apresentado"] == b["contas_apresentado"]   # fatura intacta
+    assert depois[MAR.isoformat()]["apres_apresentado"] == round(b["apres_apresentado"] - float(ev.valor_apresentado), 2)
+    tot = lambda ls, k: round(sum(r[k] or 0 for r in ls.values()), 2)  # noqa: E731
+    assert tot(depois, "apres_apresentado") == tot(linhas, "apres_apresentado")

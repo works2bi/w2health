@@ -118,6 +118,8 @@ entities:
       # DECISÃO DE ONBOARDING: competência = competência da FATURA do prestador (como o MV agrega)
       competencia: {source: competencia, type: month, date_format: "%Y-%m"}
       competencia_pagamento: {source: competencia_pagamento, type: month, date_format: "%Y-%m"}
+      # 2ª base de mês das contas: apresentação da conta (vazia no MV -> a da fatura)
+      competencia_apresentacao: {source: competencia_apresentacao, type: month, date_format: "%Y-%m"}
       numero_guia: {source: nr_guia, normalize: [strip, upper]}
       numero_conta: {source: nr_conta, normalize: [strip]}
       tipo_atendimento: {source: tipo_atendimento, normalize: [strip, lower]}

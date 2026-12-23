@@ -10,6 +10,8 @@ name: w2health
 services:
   postgres:
     image: postgres:16-alpine
+    # /dev/shm padrao do Docker (64 MB) estoura em consultas paralelas com milhoes de eventos.
+    shm_size: 1gb
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-w2health}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-w2health}
