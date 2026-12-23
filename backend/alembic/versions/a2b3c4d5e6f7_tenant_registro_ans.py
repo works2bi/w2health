@@ -28,11 +28,11 @@ def upgrade() -> None:
     op.add_column("tenants", sa.Column("cnpj", sa.String(14), nullable=True))
     op.create_index("uq_tenants_registro_ans", "tenants", ["registro_ans"], unique=True,
                     postgresql_where=sa.text("registro_ans IS NOT NULL"))
-    op.create_check_constraint("registro_ans_numerico", "tenants", "registro_ans ~ '^[0-9]{6}$'")
+    op.create_check_constraint("ck_tenants_registro_ans_numerico", "tenants", "registro_ans ~ '^[0-9]{6}$'")
 
 
 def downgrade() -> None:
-    op.drop_constraint("registro_ans_numerico", "tenants", type_="check")
+    op.drop_constraint("ck_tenants_registro_ans_numerico", "tenants", type_="check")
     op.drop_index("uq_tenants_registro_ans", table_name="tenants")
     op.drop_column("tenants", "cnpj")
     op.drop_column("tenants", "registro_ans")
